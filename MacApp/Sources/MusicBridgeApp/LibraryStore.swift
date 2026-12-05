@@ -45,8 +45,14 @@ enum AlbumSyncState: Equatable {
 /// subprocess work happens off the main actor; results are published.
 @MainActor
 final class LibraryStore: ObservableObject {
-    @Published private(set) var albums: [LibraryAlbum] = []
+    @Published private(set) var albums: [LibraryAlbum] = [] { didSet { version &+= 1 } }
+    /// Bumped on every album change; lets views cache derived values cheaply.
+    private(set) var version = 0
     @Published private(set) var deviceTrackCount: Int?
+    /// Every track in the iPod database, for browsing and deleting.
+    @Published private(set) var deviceTracks: [IPodTrack] = []
+    /// Local song key → matching iPod tracks.
+    private(set) var deviceIndex: [String: [IPodTrack]] = [:]
     @Published private(set) var loaded = false
     /// True while album specs are still being probed; sync counts are provisional.
     @Published private(set) var probing = false
@@ -228,7 +234,7 @@ final class LibraryStore: ObservableObject {
     func refreshDevice(_ device: IPodDevice?, force: Bool = false) {
         guard let device, device.hasNativeDatabase else {
             deviceTask?.cancel(); readingDevice = false
-            if lastDeviceKey != nil { lastDeviceKey = nil; deviceKeys = []; deviceTrackCount = nil; publish(albums) }
+            if lastDeviceKey != nil { lastDeviceKey = nil; deviceKeys = []; deviceIndex = [:]; deviceTracks = []; deviceTrackCount = nil; publish(albums) }
             return
         }
         guard force || lastDeviceKey != device.selectionKey else { return }
@@ -237,45 +243,17 @@ final class LibraryStore: ObservableObject {
         let root = root
         readingDevice = true
         deviceTask = Task { [weak self] in
-            let tracks = await Task.detached(priority: .utility) { LibraryStore.readDeviceTracks(root: root, device: device) }.value
+            let tracks = await Task.detached(priority: .utility) { try? NativeLibraryService(root: root).tracks(on: device) }.value
             guard !Task.isCancelled, let self else { return }
             self.readingDevice = false
             guard let tracks else { return }
-            self.deviceKeys = Set(tracks.map { LibraryStore.key(album: $0.album, song: $0.title) })
+            var index: [String: [IPodTrack]] = [:]
+            for track in tracks { index[LibraryStore.key(album: track.album, song: track.title), default: []].append(track) }
+            self.deviceIndex = index
+            self.deviceKeys = Set(index.keys)
+            self.deviceTracks = tracks
             self.deviceTrackCount = tracks.count
             self.publish(self.albums)
         }
-    }
-
-    /// Read-only `podkit device music --tracks`. Returns nil when the engine
-    /// is missing or the read fails; the UI then simply shows no "on iPod" marks.
-    nonisolated static func readDeviceTracks(root: URL, device: IPodDevice) -> [(album: String, title: String)]? {
-        guard let engine = NativeIPodImporter(root: root).engineURL() else { return nil }
-        let configDir = root.appendingPathComponent("work/native-tools", isDirectory: true)
-        let config = configDir.appendingPathComponent("library-read.toml")
-        try? FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
-        if !FileManager.default.fileExists(atPath: config.path) {
-            try? "version = 1\n".write(to: config, atomically: true, encoding: .utf8)
-        }
-        let process = Process()
-        process.executableURL = engine
-        process.arguments = ["--config", config.path, "--device", device.rootURL.path, "--json", "--no-color", "--no-tips", "device", "music", "--tracks"]
-        process.standardInput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        let out = FileManager.default.temporaryDirectory.appendingPathComponent("musicbridge-tracks-\(UUID()).json")
-        FileManager.default.createFile(atPath: out.path, contents: nil)
-        defer { try? FileManager.default.removeItem(at: out) }
-        guard let handle = try? FileHandle(forWritingTo: out) else { return nil }
-        defer { try? handle.close() }
-        process.standardOutput = handle
-        do { try process.run() } catch { return nil }
-        let deadline = Date().addingTimeInterval(60)
-        while process.isRunning {
-            if Date() > deadline { process.terminate(); return nil }
-            Thread.sleep(forTimeInterval: 0.05)
-        }
-        guard process.terminationStatus == 0, let data = try? Data(contentsOf: out),
-              let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return nil }
-        return list.map { (($0["album"] as? String) ?? "", ($0["title"] as? String) ?? "") }
     }
 }

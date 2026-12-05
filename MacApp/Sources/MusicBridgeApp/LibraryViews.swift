@@ -11,9 +11,55 @@ struct LibraryColumn: View {
     private let columns = [GridItem(.adaptive(minimum: 138, maximum: 190), spacing: 26, alignment: .top)]
 
     var body: some View {
+        ZStack {
+            if let ref = app.openAlbum {
+                AlbumDetail(app: app, ref: ref)
+                    .id(ref)
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.985)), removal: .opacity))
+            } else {
+                wall.transition(.opacity)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if app.source == .ipod, app.openAlbum == nil, !app.ipodSelection.isEmpty {
+                SelectionBar(app: app).padding(.horizontal, 40).padding(.bottom, 28)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.openAlbum)
+        .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.ipodSelection.isEmpty)
+    }
+
+    private var wall: some View {
         ScrollView(.vertical, showsIndicators: false) {
             VStack(alignment: .leading, spacing: 0) {
                 header
+                if app.source == .ipod {
+                    IPodContent(app: app, columns: columns, open: { open(.ipod($0)) })
+                        .transition(.opacity)
+                } else {
+                    libraryContent.transition(.opacity)
+                }
+            }
+            .padding(.horizontal, 48)
+            .padding(.top, 92)
+            .padding(.bottom, 130)
+            .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.filter)
+            .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.source)
+            .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.library.albums.map(\.id))
+        }
+        // Soft dissolve at both edges instead of a hard line.
+        .mask(
+            LinearGradient(stops: [
+                .init(color: .clear, location: 0), .init(color: .black.opacity(0.35), location: 0.06),
+                .init(color: .black, location: 0.13), .init(color: .black, location: 0.86),
+                .init(color: .black.opacity(0.35), location: 0.94), .init(color: .clear, location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+        )
+    }
+
+    @ViewBuilder private var libraryContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
                 if app.model.busy && app.activeDownloadID == nil {
                     FetchingCard(fraction: app.downloadFraction)
                         .frame(width: 160)
@@ -30,34 +76,42 @@ struct LibraryColumn: View {
                         .padding(.top, 60).frame(maxWidth: .infinity)
                         .transition(.opacity)
                 }
-            }
-            .padding(.horizontal, 48)
-            .padding(.top, 92)
-            .padding(.bottom, 130)
-            .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.filter)
-            .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.library.albums.map(\.id))
         }
-        // Soft dissolve at both edges instead of a hard line.
-        .mask(
-            LinearGradient(stops: [
-                .init(color: .clear, location: 0), .init(color: .black.opacity(0.35), location: 0.06),
-                .init(color: .black, location: 0.13), .init(color: .black, location: 0.86),
-                .init(color: .black.opacity(0.35), location: 0.94), .init(color: .clear, location: 1)
-            ], startPoint: .top, endPoint: .bottom)
-        )
     }
+
+    private func open(_ ref: AlbumRef) {
+        app.hoverCover(nil)
+        withAnimation(Motion.pick(Motion.spring, reduced: reduceMotion)) { app.openAlbum = ref }
+    }
+
+    private var hasIPodLibrary: Bool { !app.library.deviceTracks.isEmpty }
+
+    private func tab(_ source: LibrarySource, _ title: String) -> some View {
+        Button {
+            withAnimation(Motion.pick(Motion.spring, reduced: reduceMotion)) { app.source = source }
+        } label: {
+            Text(title)
+                .font(.system(size: 44, weight: .bold)).tracking(-1.4)
+                .foregroundStyle(app.source == source ? palette.ink : palette.ink3.opacity(0.7))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
 
     private var header: some View {
         HStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 10) {
-                Text(L.t("曲库", "Library"))
-                    .font(.system(size: 44, weight: .bold)).tracking(-1.4)
-                    .foregroundStyle(palette.ink)
-                Text(meta).font(.system(size: 12)).foregroundStyle(palette.ink2)
+                HStack(alignment: .firstTextBaseline, spacing: 22) {
+                    tab(.library, L.t("曲库", "Library"))
+                    if hasIPodLibrary { tab(.ipod, "iPod").transition(.opacity.combined(with: .offset(x: -8))) }
+                }
+                .animation(Motion.spring, value: hasIPodLibrary)
+                Text(app.source == .ipod ? ipodMeta : meta).font(.system(size: 12)).foregroundStyle(palette.ink2)
                     .contentTransition(.numericText())
             }
             Spacer()
-            filterControl
+            if app.source == .library { filterControl.transition(.opacity) } else { IPodSearchField(app: app).transition(.opacity) }
         }
     }
 
@@ -67,6 +121,11 @@ struct LibraryColumn: View {
         let bytes = albums.reduce(Int64(0)) { $0 + $1.bytes }
         guard !albums.isEmpty else { return L.t("还没有下载的音乐", "Nothing downloaded yet") }
         return [L.albums(albums.count), L.songs(songs), L.gb(bytes)].joined(separator: " · ")
+    }
+
+    private var ipodMeta: String {
+        let tracks = app.library.deviceTracks
+        return [L.albums(app.ipodAlbums.count), L.songs(tracks.count), L.gb(tracks.reduce(Int64(0)) { $0 + $1.size })].joined(separator: " · ")
     }
 
     private var filterControl: some View {
@@ -113,8 +172,9 @@ struct LibraryColumn: View {
             LazyVGrid(columns: columns, alignment: .leading, spacing: 34) {
                 ForEach(albums) { album in
                     AlbumCard(album: album, state: app.state(of: album),
-                              fraction: album.id == app.activeDownloadID ? app.downloadFraction : 1) { hovering in
-                        withAnimation(Motion.soft) { app.focusCover = hovering ? album.cover : nil }
+                              fraction: album.id == app.activeDownloadID ? app.downloadFraction : 1,
+                              onOpen: { open(.local(album.id)) }) { hovering in
+                        app.hoverCover(hovering ? album.cover : nil)
                     }
                     .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 12)), removal: .opacity))
                 }
@@ -135,19 +195,32 @@ struct LibraryColumn: View {
 }
 
 /// A single album: cover with its own coloured glow, title, year/count and a sync mark.
+/// Every card reserves the same square for its artwork (portrait covers sit in it
+/// bottom-left), so captions line up across a row.
 struct AlbumCard: View {
     let album: LibraryAlbum
     let state: AlbumSyncState
     let fraction: Double
+    var onOpen: () -> Void = {}
     let onHover: (Bool) -> Void
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
-    @State private var appeared = false
+    @State private var appeared: Bool
+
+    init(album: LibraryAlbum, state: AlbumSyncState, fraction: Double, onOpen: @escaping () -> Void = {}, onHover: @escaping (Bool) -> Void) {
+        self.album = album; self.state = state; self.fraction = fraction; self.onOpen = onOpen; self.onHover = onHover
+        _appeared = State(initialValue: AlbumCard.seen.contains(album.id))
+    }
+
+    /// Cards animate in once per album per launch, not every time the lazy grid recreates them.
+    @MainActor private static var seen: Set<String> = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            art
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
+                .overlay(alignment: .bottomLeading) { art }
             VStack(alignment: .leading, spacing: 2) {
                 Text(album.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.ink).lineLimit(1)
                 HStack(spacing: 6) {
@@ -164,13 +237,20 @@ struct AlbumCard: View {
         }
         .opacity(appeared ? 1 : 0)
         .offset(y: appeared ? 0 : 10)
-        .onAppear { withAnimation(Motion.pick(Motion.spring, reduced: reduceMotion)) { appeared = true } }
+        .onAppear {
+            guard !appeared else { return }
+            AlbumCard.seen.insert(album.id)
+            withAnimation(Motion.pick(Motion.spring, reduced: reduceMotion)) { appeared = true }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { onOpen() }
         .onHover { inside in
-            withAnimation(Motion.pick(Motion.spring, reduced: reduceMotion)) { hovering = inside }
+            withAnimation(Motion.pick(.spring(response: 0.38, dampingFraction: 0.78), reduced: reduceMotion)) { hovering = inside }
             onHover(inside)
         }
         .help(album.folder.path)
         .contextMenu {
+            Button(L.t("查看歌曲", "Show Songs")) { onOpen() }
             Button(L.t("在访达中显示", "Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([album.folder]) }
         }
     }
@@ -183,42 +263,38 @@ struct AlbumCard: View {
         return [album.year.map(String.init), L.songs(album.trackCount)].compactMap { $0 }.joined(separator: " · ")
     }
 
-    private var develop: Double { state == .downloading ? max(0.05, fraction) : 1 }
+    private var downloading: Bool { state == .downloading }
+    private var develop: Double { downloading ? max(0.05, fraction) : 1 }
 
     private var art: some View {
-        ZStack {
-            // Glow: the cover itself, blurred, sitting underneath.
-            CoverImage(url: album.cover, size: 160)
-                .frame(maxWidth: .infinity).aspectRatio(1, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .scaleEffect(0.86)
-                .offset(y: hovering ? 16 : 10)
-                .blur(radius: 22)
-                .saturation(1.7)
-                .opacity((hovering ? palette.glowOpacity + 0.25 : palette.glowOpacity) * develop)
-
-            CoverImage(url: album.cover)
-                .frame(maxWidth: .infinity).aspectRatio(1, contentMode: .fit)
-                .saturation(develop)
-                .blur(radius: (1 - develop) * 12)
-                .opacity(0.25 + 0.75 * develop)
-                .overlay(alignment: .bottom) { hoverSpec }
-                .overlay(alignment: .bottomLeading) {
-                    if state == .downloading {
-                        GeometryReader { geo in
-                            Rectangle().fill(.white).frame(width: geo.size.width * fraction, height: 2)
-                                .shadow(color: .white, radius: 5)
-                                .frame(maxHeight: .infinity, alignment: .bottom)
-                        }
+        CoverImage(url: album.cover, contentMode: .fit)
+            .saturation(develop)
+            .blur(radius: downloading ? (1 - develop) * 12 : 0)
+            .opacity(0.25 + 0.75 * develop)
+            .overlay(alignment: .bottom) { hoverSpec }
+            .overlay(alignment: .bottomLeading) {
+                if downloading {
+                    GeometryReader { geo in
+                        Rectangle().fill(.white).frame(width: geo.size.width * fraction, height: 2)
+                            .shadow(color: .white, radius: 5)
+                            .frame(maxHeight: .infinity, alignment: .bottom)
                     }
                 }
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
-                .shadow(color: .black.opacity(0.25), radius: 3, y: 2)
-        }
-        .scaleEffect(hovering ? 1.015 : 1)
-        .offset(y: hovering ? -4 : 0)
-        .animation(.easeOut(duration: 0.6), value: develop)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
+            // Pre-blurred bloom behind the cover; sized so its colour sits just under the artwork.
+            .background {
+                GeometryReader { geo in
+                    CoverBloom(url: album.cover)
+                        .frame(width: geo.size.width * 2.1, height: geo.size.height * 2.1)
+                        .position(x: geo.size.width / 2, y: geo.size.height / 2 + (hovering ? 16 : 10))
+                        .opacity((hovering ? palette.glowOpacity + 0.3 : palette.glowOpacity) * develop)
+                }
+            }
+            .scaleEffect(hovering ? 1.045 : 1, anchor: .bottom)
+            .offset(y: hovering ? -3 : 0)
+            .animation(.easeOut(duration: 0.6), value: develop)
     }
 
     private var hoverSpec: some View {
@@ -236,6 +312,193 @@ struct AlbumCard: View {
         .background(LinearGradient(colors: [.clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom))
         .opacity(hovering ? 1 : 0)
         .offset(y: hovering ? 0 : 4)
+    }
+}
+
+/// The iPod tab: its albums as a wall, then every other song as a selectable list.
+struct IPodContent: View {
+    @ObservedObject var app: AppState
+    let columns: [GridItem]
+    let open: (String) -> Void
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        let sections = app.ipodSections, loose = app.ipodLooseTracks
+        VStack(alignment: .leading, spacing: 0) {
+            if !sections.isEmpty {
+                sectionTitle(L.t("专辑", "Albums"), L.albums(sections.reduce(0) { $0 + $1.albums.count }))
+                LazyVGrid(columns: columns, alignment: .leading, spacing: 34) {
+                    ForEach(sections.flatMap(\.albums)) { album in
+                        IPodAlbumCard(album: album, canRemove: app.canModifyIPod,
+                                      onOpen: { open(album.id) },
+                                      onRemove: { app.requestRemoval(album.tracks, title: album.title) })
+                    }
+                }
+                .padding(.top, 20)
+            }
+            if !loose.isEmpty {
+                sectionTitle(L.t("其他歌曲", "Other Songs"), L.songs(loose.count))
+                LazyVStack(spacing: 0) {
+                    ForEach(loose) { track in
+                        IPodSongRow(track: track, selected: app.ipodSelection.contains(track.dbid), canRemove: app.canModifyIPod) {
+                            withAnimation(Motion.snappy) {
+                                if app.ipodSelection.contains(track.dbid) { app.ipodSelection.remove(track.dbid) } else { app.ipodSelection.insert(track.dbid) }
+                            }
+                        } onRemove: { app.requestRemoval([track], title: track.title) }
+                    }
+                }
+                .padding(.top, 12)
+            }
+            if sections.isEmpty && loose.isEmpty {
+                Text(L.t("没有找到匹配的歌曲。", "No matching songs."))
+                    .font(.system(size: 13)).foregroundStyle(palette.ink2).padding(.top, 60).frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private func sectionTitle(_ title: String, _ meta: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(title).font(.system(size: 24, weight: .semibold)).tracking(-0.5).foregroundStyle(palette.ink)
+            Spacer()
+            Text(meta).font(.system(size: 12)).foregroundStyle(palette.ink3)
+        }
+        .padding(.top, 46)
+    }
+}
+
+private struct IPodSongRow: View {
+    let track: IPodTrack
+    let selected: Bool
+    let canRemove: Bool
+    let onToggle: () -> Void
+    let onRemove: () -> Void
+    @Environment(\.palette) private var palette
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ZStack {
+                Circle().strokeBorder(palette.ink3, lineWidth: 1).opacity(selected ? 0 : (hovering ? 1 : 0.35))
+                if selected {
+                    Circle().fill(palette.ink)
+                    Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(palette.buttonInk)
+                }
+            }
+            .frame(width: 16, height: 16)
+            Text(track.title.isEmpty ? L.t("未命名", "Untitled") : track.title)
+                .font(.system(size: 13, weight: .medium)).foregroundStyle(palette.ink).lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(track.artist).font(.system(size: 12)).foregroundStyle(palette.ink2).lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(L.mb(track.size)).font(.system(size: 11)).foregroundStyle(palette.ink3).monospacedDigit()
+                .frame(width: 64, alignment: .trailing)
+            Text(track.duration > 0 ? L.duration(ms: track.duration) : "").font(.system(size: 12)).monospacedDigit()
+                .foregroundStyle(palette.ink2).frame(width: 44, alignment: .trailing)
+        }
+        .padding(.horizontal, 12).frame(height: 38)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(selected ? palette.ink.opacity(palette.dark ? 0.1 : 0.07) : hovering ? palette.field : .clear))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onToggle)
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button(L.t("从 iPod 删除", "Remove from iPod"), action: onRemove).disabled(!canRemove)
+        }
+    }
+}
+
+/// Search box shown in place of the filter on the iPod tab.
+struct IPodSearchField: View {
+    @ObservedObject var app: AppState
+    @Environment(\.palette) private var palette
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .medium)).foregroundStyle(palette.ink3)
+            TextField(L.t("搜索 iPod", "Search iPod"), text: $app.ipodQuery)
+                .textFieldStyle(.plain).font(.system(size: 12))
+            if !app.ipodQuery.isEmpty {
+                Button { app.ipodQuery = "" } label: { Image(systemName: "xmark.circle.fill").font(.system(size: 11)) }
+                    .buttonStyle(.plain).foregroundStyle(palette.ink3)
+            }
+        }
+        .padding(.horizontal, 11).frame(width: 200, height: 30)
+        .background(Capsule().fill(palette.field))
+    }
+}
+
+/// Floating bar for the songs ticked on the iPod tab.
+struct SelectionBar: View {
+    @ObservedObject var app: AppState
+    @Environment(\.palette) private var palette
+    var body: some View {
+        let tracks = app.library.deviceTracks.filter { app.ipodSelection.contains($0.dbid) }
+        HStack(spacing: 14) {
+            Text(L.t("已选 \(tracks.count) 首", "\(tracks.count) selected")).font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.ink)
+                .contentTransition(.numericText())
+            Text(L.mb(tracks.reduce(0) { $0 + $1.size })).font(.system(size: 12)).foregroundStyle(palette.ink2)
+            Spacer(minLength: 10)
+            Button(L.t("取消选择", "Deselect")) { withAnimation(Motion.snappy) { app.ipodSelection = [] } }
+                .buttonStyle(QuietButtonStyle())
+            Button { app.requestRemoval(tracks, title: L.t("所选歌曲", "Selected songs")) } label: {
+                Label(L.t("从 iPod 删除", "Remove from iPod"), systemImage: "trash")
+            }
+            .buttonStyle(DestructiveButtonStyle())
+            .disabled(!app.canModifyIPod)
+        }
+        .padding(.leading, 20).padding(.trailing, 10).frame(height: 54)
+        .glass(27)
+        .shadow(color: .black.opacity(0.25), radius: 24, y: 10)
+        .frame(maxWidth: 520)
+    }
+}
+
+/// An album on the iPod: same proportions as the library cards.
+struct IPodAlbumCard: View {
+    let album: IPodAlbum
+    let canRemove: Bool
+    let onOpen: () -> Void
+    let onRemove: () -> Void
+    @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Color.clear.aspectRatio(1, contentMode: .fit)
+                .overlay(alignment: .bottomLeading) {
+                    Group {
+                        if album.cover != nil { CoverImage(url: album.cover, contentMode: .fit) }
+                        else { ArtworkPlaceholder(title: album.title).aspectRatio(1, contentMode: .fit) }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
+                    .background {
+                        if album.cover != nil {
+                            GeometryReader { geo in
+                                CoverBloom(url: album.cover)
+                                    .frame(width: geo.size.width * 2.1, height: geo.size.height * 2.1)
+                                    .position(x: geo.size.width / 2, y: geo.size.height / 2 + (hovering ? 16 : 10))
+                                    .opacity(hovering ? palette.glowOpacity + 0.3 : palette.glowOpacity)
+                            }
+                        }
+                    }
+                    .scaleEffect(hovering ? 1.045 : 1, anchor: .bottom)
+                    .offset(y: hovering ? -3 : 0)
+                }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(album.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.ink).lineLimit(1)
+                Text([album.year.map(String.init), L.songs(album.tracks.count)].compactMap { $0 }.joined(separator: " · "))
+                    .font(.system(size: 12)).foregroundStyle(palette.ink2).lineLimit(1)
+            }
+            .padding(.top, 12)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onOpen)
+        .onHover { inside in withAnimation(Motion.pick(.spring(response: 0.38, dampingFraction: 0.78), reduced: reduceMotion)) { hovering = inside } }
+        .contextMenu {
+            Button(L.t("查看歌曲", "Show Songs"), action: onOpen)
+            Button(L.t("从 iPod 删除专辑…", "Remove Album from iPod…"), action: onRemove).disabled(!canRemove)
+        }
     }
 }
 

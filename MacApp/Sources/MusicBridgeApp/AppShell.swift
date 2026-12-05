@@ -45,6 +45,11 @@ private struct ShellContent: View {
 
             ToastView(app: app)
 
+            if let request = app.removal {
+                RemovalSheet(app: app, request: request)
+                    .transition(.opacity)
+                    .zIndex(11)
+            }
             if app.sync.phase == .confirm {
                 SyncSheet(app: app)
                     .transition(.opacity)
@@ -81,28 +86,28 @@ struct AmbientBackground: View {
 
     var body: some View {
         GeometryReader { geo in
-            let side = max(geo.size.width, geo.size.height) * 0.6
+            // CoverBloom images are pre-blurred, so the drift only moves layers;
+            // nothing is re-blurred per frame.
+            let side = max(geo.size.width, geo.size.height) * 1.25
             ZStack {
                 ForEach(Array(sampled.enumerated()), id: \.offset) { index, url in
                     let spot = Self.spots[index % Self.spots.count]
-                    CoverImage(url: url, size: 64)
+                    CoverBloom(url: url)
                         .frame(width: side, height: side)
                         .position(x: geo.size.width * spot.x, y: geo.size.height * spot.y)
-                        .offset(x: drift ? side * 0.06 : 0, y: drift ? side * 0.04 : 0)
-                        .scaleEffect(drift ? 1.12 : 1)
+                        .offset(x: drift ? side * 0.03 : 0, y: drift ? side * 0.02 : 0)
+                        .scaleEffect(drift ? 1.08 : 1)
                         .opacity(palette.ambientOpacity * (dimmed ? 0.35 : 1))
                 }
                 if let focus {
-                    CoverImage(url: focus, size: 64)
-                        .frame(width: side * 1.3, height: side * 1.3)
+                    CoverBloom(url: focus)
+                        .frame(width: side * 1.25, height: side * 1.25)
                         .position(x: geo.size.width * 0.45, y: geo.size.height * 0.4)
                         .opacity(palette.ambientOpacity + 0.1)
                         .transition(.opacity)
                         .id(focus)
                 }
             }
-            .blur(radius: 90)
-            .saturation(1.6)
             .frame(width: geo.size.width, height: geo.size.height)
             .clipped()
         }

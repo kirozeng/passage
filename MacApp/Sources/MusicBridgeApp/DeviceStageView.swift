@@ -14,18 +14,25 @@ struct DeviceStage: View {
     private var settling: Bool { app.settling }
 
     var body: some View {
+        GeometryReader { geo in
+            // The device shrinks on short windows so the actions never clip.
+            stack(ipodWidth: max(170, min(224, (geo.size.height - 400) * DeviceArt.aspect)))
+                .frame(width: geo.size.width, height: geo.size.height)
+        }
+    }
+
+    private func stack(ipodWidth: CGFloat) -> some View {
         VStack(spacing: 0) {
-            head.padding(.bottom, 26)
-            ipod
+            ipod(width: ipodWidth)
             Ellipse().fill(RadialGradient(colors: [.black.opacity(palette.dark ? 0.5 : 0.25), .clear], center: .center, startRadius: 0, endRadius: 90))
                 .frame(width: 180, height: 18).blur(radius: 4).padding(.top, -6)
                 .opacity(device == nil ? 0.3 : 1)
-            info.padding(.top, 22).frame(width: 240)
-            actions.padding(.top, 14)
-            Spacer(minLength: 0)
+            head.padding(.top, 18)
+            info.padding(.top, 18).frame(width: 240)
+            Spacer(minLength: 12)
+            actions.frame(height: 92, alignment: .bottom)
         }
-        .padding(.top, 74)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.top, 70).padding(.bottom, 30)
         .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: phase)
         .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: device?.selectionKey)
     }
@@ -72,8 +79,8 @@ struct DeviceStage: View {
 
     // MARK: The device
 
-    private var ipod: some View {
-        let width: CGFloat = 212, height = width / DeviceArt.aspect
+    private func ipod(width: CGFloat) -> some View {
+        let height = width / DeviceArt.aspect
         return ZStack(alignment: .topLeading) {
             if let art = DeviceArt.silverClassic {
                 Image(nsImage: art).resizable().interpolation(.high).frame(width: width, height: height)
@@ -83,7 +90,7 @@ struct DeviceStage: View {
             }
             screen
                 .frame(width: width * DeviceArt.screen.width, height: height * DeviceArt.screen.height)
-                .clipShape(RoundedRectangle(cornerRadius: 2))
+                .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
                 .offset(x: width * DeviceArt.screen.minX, y: height * DeviceArt.screen.minY)
                 .opacity(device == nil ? 0 : 1)
             // Moving sheen that follows the pointer.
@@ -234,7 +241,7 @@ struct DeviceStage: View {
                     .font(.system(size: 9)).foregroundStyle(.white.opacity(0.6))
             }
             Spacer(minLength: 0)
-            Text(L.t("可以安全推出", "Safe to eject")).font(.system(size: 8)).foregroundStyle(.white.opacity(0.5))
+            Text(L.t("先推出，再拔线", "Eject before unplugging")).font(.system(size: 8)).foregroundStyle(.white.opacity(0.5))
         }
     }
 

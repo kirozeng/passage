@@ -102,6 +102,45 @@ try {
         if (db.getTracks().length !== tracks.length) fail('播放列表操作后的曲目数量不符。');
       }
       console.log(JSON.stringify({success:true, changed, count:ordered.length, files, titles:ordered.map(t => t.data.title)}));
+    } else if (input.action === 'list') {
+      db = binding.parse(root);
+      const tracks = db.getTracks().map(handle => {
+        const t = db.getTrackData(handle);
+        return {dbid: String(t.dbid), title: t.title || '', artist: t.artist || '', album: t.album || '',
+                albumArtist: t.albumArtist || '', trackNumber: t.trackNumber || 0, discNumber: t.discNumber || 0,
+                year: t.year || 0, duration: t.duration || 0, size: t.size || 0, sampleRate: t.sampleRate || 0,
+                bitrate: t.bitrate || 0, filetype: t.filetype || '', mediaType: t.mediaType || 0,
+                hasArtwork: !!t.hasArtwork, timeAdded: t.timeAdded || 0,
+                path: (t.ipodPath || '').replaceAll(':', '/').replace(/^\/+/, '')};
+      });
+      console.log(JSON.stringify({success:true, tracks}));
+    } else if (input.action === 'remove') {
+      // Same steps as podkit's own removal: delete the audio file, then drop the
+      // track (libgpod also removes it from every playlist), write, read back.
+      const ids = input.dbids;
+      if (!Array.isArray(ids) || ids.length === 0 || ids.length > 20000 || ids.some(id => !/^[0-9]{1,20}$/.test(id))) fail('删除列表无效。');
+      db = binding.parse(root);
+      const before = db.getTracks().length;
+      if (before !== input.expectedTotal) fail('iPod 曲库已变化，请刷新后再删除。');
+      const music = path.join(root, 'iPod_Control/Music') + path.sep;
+      const plan = ids.map(id => {
+        const index = db.getTrackByDbId(BigInt(id));
+        if (index === null || index === undefined || index < 0) fail('有歌曲已不在 iPod 上，请刷新后再删除。');
+        const file = db.getTrackFilePath(index);
+        if (file && !path.resolve(file).startsWith(music)) fail('设备歌曲路径无效。');
+        return {id, file};
+      });
+      const fileErrors = [];
+      for (const item of plan) {
+        const index = db.getTrackByDbId(BigInt(item.id));
+        if (item.file) { try { fs.unlinkSync(item.file); } catch (error) { if (error.code !== 'ENOENT') fileErrors.push(path.basename(item.file)); } }
+        db.removeTrack(index);
+      }
+      db.write(); db.close(); db = binding.parse(root);
+      const after = db.getTracks().length;
+      const left = new Set(db.getTracks().map(h => String(db.getTrackData(h).dbid)));
+      if (after !== before - ids.length || ids.some(id => left.has(id))) fail('删除后回读不符，请保留连接并检查备份。');
+      console.log(JSON.stringify({success:true, removed: ids.length, total: after, fileErrors: fileErrors.length}));
     } else fail('未知的曲库操作。');
   } finally { if (db) db.close(); }
 } catch (error) {

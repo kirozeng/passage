@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import ImageIO
 import SwiftUI
 
@@ -63,18 +64,65 @@ final class CoverCache: @unchecked Sendable {
     }
 
     private func key(_ url: URL, _ size: Int) -> NSString { "\(url.path)#\(size)" as NSString }
+
+    private static let context = CIContext(options: [.useSoftwareRenderer: false])
+
+    func cachedBlur(_ url: URL) -> NSImage? { cache.object(forKey: "\(url.path)#blur" as NSString) }
+
+    /// A tiny, pre-blurred and saturated copy with transparent falloff around it.
+    /// Drawn scaled up, it reads as a soft glow without any live blur filter.
+    /// The cover occupies the middle half of the returned image.
+    func blurred(_ url: URL) async -> NSImage? {
+        if let hit = cachedBlur(url) { return hit }
+        let image = await Task.detached(priority: .utility) { () -> NSImage? in
+            let side = 40, canvas = side * 2
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                                                              kCGImageSourceThumbnailMaxPixelSize: side] as CFDictionary)
+            else { return nil }
+            let placed = CIImage(cgImage: thumb)
+                .transformed(by: CGAffineTransform(translationX: CGFloat(canvas - thumb.width) / 2, y: CGFloat(canvas - thumb.height) / 2))
+            let output = placed
+                .applyingFilter("CIColorControls", parameters: [kCIInputSaturationKey: 1.7])
+                .applyingGaussianBlur(sigma: 6)
+                .cropped(to: CGRect(x: 0, y: 0, width: canvas, height: canvas))
+            guard let cg = CoverCache.context.createCGImage(output, from: output.extent) else { return nil }
+            return NSImage(cgImage: cg, size: NSSize(width: canvas, height: canvas))
+        }.value
+        if let image { cache.setObject(image, forKey: "\(url.path)#blur" as NSString) }
+        return image
+    }
+}
+
+/// Soft colour bloom made from a cover; the visible colour sits in the middle half of the frame.
+struct CoverBloom: View {
+    let url: URL?
+    @State private var image: NSImage?
+    var body: some View {
+        ZStack {
+            if let image { Image(nsImage: image).resizable().interpolation(.medium).transition(.opacity) }
+        }
+        .task(id: url) {
+            guard let url else { image = nil; return }
+            if let hit = CoverCache.shared.cachedBlur(url) { image = hit; return }
+            let loaded = await CoverCache.shared.blurred(url)
+            withAnimation(Motion.fade) { image = loaded }
+        }
+    }
 }
 
 struct CoverImage: View {
     let url: URL?
     var size = 480
+    /// `.fit` keeps the artwork's own proportions (some covers are portrait).
+    var contentMode: ContentMode = .fill
     @State private var image: NSImage?
     @Environment(\.palette) private var palette
 
     var body: some View {
         ZStack {
             if let image {
-                Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
+                Image(nsImage: image).resizable().interpolation(.high).aspectRatio(contentMode: contentMode)
                     .transition(.opacity)
             } else {
                 Rectangle().fill(palette.track)
@@ -97,8 +145,10 @@ enum DeviceArt {
         return nil
     }()
     /// Screen position inside the photo, as fractions of its size.
-    static let screen = CGRect(x: 0.132, y: 0.052, width: 0.736, height: 0.372)
-    static let aspect: CGFloat = 1616.0 / 2740.0
+    /// The LCD inside the photo's front glass (glass measured at x 53–651, y 56–516 of 707×1200),
+    /// inset by the thin black border a real iPod classic has around its display.
+    static let screen = CGRect(x: 0.087, y: 0.055, width: 0.826, height: 0.368)
+    static let aspect: CGFloat = 707.0 / 1200.0
 }
 
 // MARK: Small shared pieces

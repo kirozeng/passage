@@ -14,6 +14,34 @@ struct NativePlaylistResult: Decodable, Sendable {
     let titles: [String]
 }
 
+/// One song in the iPod's own database.
+struct IPodTrack: Decodable, Identifiable, Hashable, Sendable {
+    let dbid: String
+    let title: String
+    let artist: String
+    let album: String
+    let albumArtist: String
+    let trackNumber: Int
+    let discNumber: Int
+    let year: Int
+    /// Milliseconds.
+    let duration: Int
+    let size: Int64
+    let sampleRate: Int
+    let filetype: String
+    let mediaType: Int
+    let hasArtwork: Bool
+    /// Relative path on the iPod, e.g. "iPod_Control/Music/F12/ABCD.m4a".
+    let path: String?
+    var id: String { dbid }
+}
+
+struct IPodRemovalResult: Sendable {
+    let removed: Int
+    let total: Int
+    let backup: URL
+}
+
 /// Only the pinned engine's bundled native module is used, with its bundled Bun runtime.
 /// No system Node dependency, user config, force-reset, or fallback model.
 struct NativeLibraryService: Sendable {
@@ -82,6 +110,40 @@ struct NativeLibraryService: Sendable {
         let data = try invoke(["action":save ? "playlist-save" : "playlist-preview", "mount":device.rootURL.path,
                                "playlist":object], device: device)
         return try JSONDecoder().decode(NativePlaylistResult.self, from: data)
+    }
+
+    /// Reads every track from the iPod database (read-only).
+    func tracks(on device: IPodDevice) throws -> [IPodTrack] {
+        struct Result: Decodable { let tracks: [IPodTrack] }
+        let data = try invoke(["action":"list", "mount":device.rootURL.path], device: device)
+        return try JSONDecoder().decode(Result.self, from: data).tracks
+    }
+
+    /// Deletes tracks from the iPod: the database files are backed up first, then the
+    /// helper removes audio files and entries and reads the database back.
+    /// `expectedTotal` must match the track count the user was looking at.
+    func remove(_ ids: [String], expectedTotal: Int, from device: IPodDevice) throws -> IPodRemovalResult {
+        guard !ids.isEmpty else { throw NativeLibraryFailure(message: "没有选择要删除的歌曲。") }
+        let control = device.rootURL.appendingPathComponent("iPod_Control")
+        let backup = root.appendingPathComponent("work/ipod-removals/\(Self.stamp())/backup")
+        for folder in ["iTunes", "Artwork"] {
+            let files = try snapshot(control.appendingPathComponent(folder))
+            try copySnapshot(files, from: control.appendingPathComponent(folder), to: backup.appendingPathComponent(folder))
+        }
+        guard FileManager.default.fileExists(atPath: backup.appendingPathComponent("iTunes/iTunesDB").path) else { throw NativeImportError.backupFailed }
+        struct Result: Decodable { let removed: Int; let total: Int }
+        do {
+            let data = try invoke(["action":"remove", "mount":device.rootURL.path, "dbids":ids, "expectedTotal":expectedTotal], device: device)
+            let result = try JSONDecoder().decode(Result.self, from: data)
+            return IPodRemovalResult(removed: result.removed, total: result.total, backup: backup)
+        } catch {
+            throw NativeLibraryFailure(message: "删除未确认完成：\(error.localizedDescription) 数据库备份：\(backup.path)")
+        }
+    }
+
+    private static func stamp() -> String {
+        let formatter = DateFormatter(); formatter.dateFormat = "yyyyMMdd-HHmmss"
+        return formatter.string(from: Date()) + "-" + UUID().uuidString.prefix(4)
     }
 
     func snapshot(_ directory: URL) throws -> [String: FileSignature] {

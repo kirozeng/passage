@@ -38,3 +38,4 @@ AM-DL*/
 **/*.key
 **/*.p12
 **/*.mobileprovision
+/iPod Exports/

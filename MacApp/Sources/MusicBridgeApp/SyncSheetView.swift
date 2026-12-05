@@ -105,93 +105,215 @@ struct SettingsPanel: View {
     @Environment(\.palette) private var palette
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            group(L.t("APPLE 账号", "APPLE ACCOUNT")) {
-                kv(L.t("状态", "Status"), accountStatus, ok: app.model.appleLoginState == .signedIn)
-                HStack {
-                    Spacer()
-                    Button(app.model.appleLoginState == .signedIn ? L.t("重新登录", "Sign in again") : L.t("登录", "Sign in")) {
-                        app.settingsOpen = false; app.model.openAppleLogin()
+        VStack(alignment: .leading, spacing: 18) {
+            header
+            section(L.t("Apple Music", "Apple Music")) {
+                accountRow
+                divider
+                row(icon: "waveform", title: L.t("音质上限", "Quality")) {
+                    Segmented(selection: Binding(get: { app.model.quality }, set: { app.model.quality = $0 }),
+                              options: [(AudioQuality.lossless, L.t("无损 48k", "Lossless 48k")), (.hiRes, L.t("高解析 192k", "Hi-Res 192k"))])
+                }
+            }
+            section(L.t("曲库", "Library")) {
+                Button {
+                    let folder = app.model.root.appendingPathComponent("AM-DL downloads")
+                    NSWorkspace.shared.open(FileManager.default.fileExists(atPath: folder.path) ? folder : app.model.root)
+                } label: {
+                    row(icon: "folder", title: "AM-DL downloads", detail: libraryDetail) {
+                        Image(systemName: "arrow.up.forward").font(.system(size: 11, weight: .semibold)).foregroundStyle(palette.ink3)
                     }
-                    .controlSize(.small)
-                    .disabled(app.model.componentsMissing)
                 }
-                Picker(L.t("音质上限", "Quality"), selection: Binding(get: { app.model.quality }, set: { app.model.quality = $0 })) {
-                    Text(L.t("无损 · 最高 48 kHz", "Lossless · up to 48 kHz")).tag(AudioQuality.lossless)
-                    Text(L.t("高解析度 · 最高 192 kHz", "Hi-Res · up to 192 kHz")).tag(AudioQuality.hiRes)
-                }
-                .pickerStyle(.menu).controlSize(.small)
+                .buttonStyle(RowButtonStyle())
             }
-            group(L.t("曲库", "LIBRARY")) {
-                HStack {
-                    Text(L.t("位置", "Location")).foregroundStyle(palette.ink2)
-                    Spacer()
-                    Button("AM-DL downloads ›") {
-                        let folder = app.model.root.appendingPathComponent("AM-DL downloads")
-                        NSWorkspace.shared.open(FileManager.default.fileExists(atPath: folder.path) ? folder : app.model.root)
-                    }
-                    .buttonStyle(.link)
+            section(L.t("组件", "Components")) {
+                HStack(spacing: 6) {
+                    chip(L.t("下载服务", "Downloader"), ok: app.model.wrapperReady)
+                    chip("FFmpeg", ok: ffmpegOK)
+                    chip(podkitOK ? "podkit 0.6" : "podkit", ok: podkitOK)
+                    Spacer(minLength: 0)
                 }
+                .padding(10)
             }
-            group(L.t("组件", "COMPONENTS")) {
-                kv(L.t("下载服务", "Download service"), app.model.wrapperReady ? L.t("运行中", "Running") : L.t("未运行", "Not running"), ok: app.model.wrapperReady)
-                kv("FFmpeg", ffmpegOK ? L.t("已安装", "Installed") : L.t("未找到", "Not found"), ok: ffmpegOK)
-                kv("podkit", podkitOK ? "0.6.0" : L.t("未找到", "Not found"), ok: podkitOK)
-            }
-            group(L.t("界面", "APPEARANCE")) {
-                Picker(L.t("语言", "Language"), selection: $l10n.language) {
-                    Text(L.t("跟随系统", "System")).tag(AppLanguage.system)
-                    Text("中文").tag(AppLanguage.zh)
-                    Text("English").tag(AppLanguage.en)
+            section(L.t("界面", "Appearance")) {
+                row(icon: "globe", title: L.t("语言", "Language")) {
+                    Segmented(selection: $l10n.language,
+                              options: [(AppLanguage.system, L.t("自动", "Auto")), (.zh, "中文"), (.en, "EN")])
                 }
-                .pickerStyle(.menu).controlSize(.small)
-                Picker(L.t("外观", "Theme"), selection: $l10n.appearance) {
-                    Text(L.t("深色", "Dark")).tag(AppAppearance.dark)
-                    Text(L.t("浅色", "Light")).tag(AppAppearance.light)
-                    Text(L.t("跟随系统", "System")).tag(AppAppearance.system)
-                }
-                .pickerStyle(.segmented).controlSize(.small)
-                HStack {
-                    Spacer()
-                    Button(L.t("运行日志…", "Activity log…")) { app.settingsOpen = false; app.logsOpen = true }
-                        .buttonStyle(.link)
+                divider
+                row(icon: "circle.lefthalf.filled", title: L.t("外观", "Theme")) {
+                    Segmented(selection: $l10n.appearance,
+                              options: [(AppAppearance.system, L.t("自动", "Auto")), (.dark, L.t("深色", "Dark")), (.light, L.t("浅色", "Light"))])
                 }
             }
+            HStack {
+                Button { app.settingsOpen = false; app.logsOpen = true } label: {
+                    Label(L.t("运行日志", "Activity Log"), systemImage: "text.alignleft")
+                }
+                .buttonStyle(QuietButtonStyle())
+                Spacer()
+                Text(version).font(.system(size: 11)).foregroundStyle(palette.ink3).monospacedDigit()
+            }
+            .padding(.horizontal, 4)
         }
         .font(.system(size: 13))
-        .padding(.vertical, 6)
-        .frame(width: 310)
+        .padding(18)
+        .frame(width: 356)
+        .background(palette.base)
+        .presentationBackground(palette.base)
     }
 
-    private var accountStatus: String {
+    // MARK: Pieces
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            Group {
+                if let icon = NSImage(named: "MusicBridgeIcon") ?? Bundle.main.image(forResource: "MusicBridgeIcon") {
+                    Image(nsImage: icon).resizable()
+                } else {
+                    RoundedRectangle(cornerRadius: 9).fill(palette.field)
+                }
+            }
+            .frame(width: 38, height: 38)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Music Bridge").font(.system(size: 15, weight: .semibold)).foregroundStyle(palette.ink)
+                Text(L.t("Apple Music → iPod classic", "Apple Music → iPod classic")).font(.system(size: 12)).foregroundStyle(palette.ink2)
+            }
+            Spacer()
+        }
+    }
+
+    private var accountRow: some View {
+        let signedIn = app.model.appleLoginState == .signedIn
+        return HStack(spacing: 12) {
+            ZStack {
+                Circle().fill(signedIn ? palette.ink : palette.field)
+                Image(systemName: "apple.logo").font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(signedIn ? palette.buttonInk : palette.ink2)
+            }
+            .frame(width: 30, height: 30)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(signedIn ? L.t("已登录", "Signed in") : L.t("未登录", "Not signed in"))
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.ink)
+                Text(accountDetail).font(.system(size: 11.5)).foregroundStyle(palette.ink2).lineLimit(1)
+            }
+            Spacer()
+            Button(signedIn ? L.t("重新登录", "Re-sign in") : L.t("登录", "Sign in")) {
+                app.settingsOpen = false; app.model.openAppleLogin()
+            }
+            .buttonStyle(PillButtonStyle(prominent: !signedIn))
+            .disabled(app.model.componentsMissing)
+        }
+        .padding(.horizontal, 12).frame(height: 54)
+    }
+
+    private var accountDetail: String {
         switch app.model.appleLoginState {
         case .signedIn:
             let regions = app.model.appleRegions.map { $0.uppercased() }.joined(separator: ", ")
-            return L.t("已登录", "Signed in") + (regions.isEmpty ? "" : L.t(" · 地区 ", " · ") + regions)
-        case .signedOut: return L.t("未登录", "Signed out")
-        case .unknown: return app.model.appleServiceSeenReady ? L.t("服务未启动", "Service idle") : L.t("未登录", "Signed out")
+            return regions.isEmpty ? L.t("可以下载", "Ready to download") : L.t("地区 ", "Region ") + regions
+        case .signedOut: return L.t("登录后才能下载", "Sign in to download")
+        case .unknown: return app.model.appleServiceSeenReady ? L.t("下载服务空闲", "Download service idle") : L.t("登录后才能下载", "Sign in to download")
         }
+    }
+
+    private var libraryDetail: String {
+        let albums = app.library.albums
+        return [L.albums(albums.count), L.gb(albums.reduce(Int64(0)) { $0 + $1.bytes })].joined(separator: " · ")
+    }
+
+    private var version: String {
+        "v" + ((Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "–")
     }
 
     private var ffmpegOK: Bool { (try? NativeAudioTools.tool("ffprobe")) != nil }
     private var podkitOK: Bool { NativeIPodImporter(root: app.model.root).engineURL() != nil }
 
-    private func group<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
+    private var divider: some View { Rectangle().fill(palette.line).frame(height: 0.5).padding(.leading, 44) }
+
+    private func section<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(title).font(.system(size: 11, weight: .semibold)).tracking(0.5).foregroundStyle(palette.ink3)
-            content()
+            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(palette.ink3).padding(.leading, 4)
+            VStack(spacing: 0, content: content)
+                .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(palette.field))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(palette.line, lineWidth: 0.5))
         }
-        .padding(.horizontal, 16).padding(.vertical, 11)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .bottom) { Rectangle().fill(palette.line).frame(height: 0.5).padding(.horizontal, 12) }
     }
 
-    private func kv(_ key: String, _ value: String, ok: Bool) -> some View {
-        HStack {
-            Text(key).foregroundStyle(palette.ink2)
-            Spacer()
-            Circle().fill(ok ? palette.ink : palette.amber).frame(width: 6, height: 6)
-            Text(value).foregroundStyle(palette.ink)
+    private func row<Trailing: View>(icon: String, title: String, detail: String? = nil, @ViewBuilder trailing: () -> Trailing) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).font(.system(size: 13, weight: .medium)).foregroundStyle(palette.ink2).frame(width: 20)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).foregroundStyle(palette.ink)
+                if let detail { Text(detail).font(.system(size: 11.5)).foregroundStyle(palette.ink2) }
+            }
+            Spacer(minLength: 8)
+            trailing()
         }
+        .padding(.horizontal, 12).frame(minHeight: detail == nil ? 44 : 52)
+        .contentShape(Rectangle())
+    }
+
+    private func chip(_ title: String, ok: Bool) -> some View {
+        HStack(spacing: 6) {
+            Circle().fill(ok ? Color(red: 0.3, green: 0.78, blue: 0.45) : palette.amber).frame(width: 6, height: 6)
+            Text(title).font(.system(size: 12, weight: .medium)).foregroundStyle(palette.ink).lineLimit(1)
+        }
+        .padding(.horizontal, 10).frame(height: 28)
+        .fixedSize()
+        .background(Capsule().fill(palette.track.opacity(0.6)))
+        .help(ok ? L.t("正常", "Ready") : L.t("未就绪", "Not ready"))
+    }
+}
+
+/// Compact capsule segmented control sharing the filter's sliding highlight.
+struct Segmented<Value: Hashable>: View {
+    @Binding var selection: Value
+    let options: [(Value, String)]
+    @Environment(\.palette) private var palette
+    @Namespace private var ns
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                let selected = option.0 == selection
+                Button { withAnimation(Motion.snappy) { selection = option.0 } } label: {
+                    Text(option.1).font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(selected ? palette.buttonInk : palette.ink2)
+                        .padding(.horizontal, 9).frame(height: 22)
+                        .background { if selected { Capsule().fill(palette.button).matchedGeometryEffect(id: "seg", in: ns) } }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(Capsule().fill(palette.track.opacity(0.7)))
+    }
+}
+
+struct PillButtonStyle: ButtonStyle {
+    var prominent = false
+    @Environment(\.palette) private var palette
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(prominent ? palette.buttonInk : palette.ink)
+            .padding(.horizontal, 12).frame(height: 26)
+            .background(Capsule().fill(prominent ? palette.button : palette.track))
+            .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .animation(Motion.snappy, value: configuration.isPressed)
+    }
+}
+
+struct RowButtonStyle: ButtonStyle {
+    @Environment(\.palette) private var palette
+    @State private var hover = false
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(palette.ink.opacity(configuration.isPressed ? 0.08 : hover ? 0.04 : 0)))
+            .onHover { hover = $0 }
     }
 }
