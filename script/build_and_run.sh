@@ -27,6 +27,11 @@ cp "$BIN" "$APP/Contents/MacOS/MusicBridgeApp"
 if [[ -f "$BRIDGE_ROOT/MacApp/Resources/MusicBridgeIcon.png" ]]; then
   cp "$BRIDGE_ROOT/MacApp/Resources/MusicBridgeIcon.png" "$APP/Contents/Resources/MusicBridgeIcon.png"
 fi
+for resource in ipod-classic-silver.png CREDITS.md; do
+  if [[ -f "$BRIDGE_ROOT/MacApp/Resources/$resource" ]]; then
+    cp "$BRIDGE_ROOT/MacApp/Resources/$resource" "$APP/Contents/Resources/$resource"
+  fi
+done
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

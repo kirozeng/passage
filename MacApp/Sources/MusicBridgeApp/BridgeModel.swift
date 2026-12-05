@@ -128,6 +128,8 @@ final class BridgeModel: ObservableObject {
     @Published private(set) var reviewableSkips: [ReviewableSkip] = []
     @Published var logs = ["Music Bridge 已就绪"]
     @Published var device: IPodDevice?
+    /// Becomes true after the first device scan, so the UI can tell "no iPod" from "not checked yet".
+    @Published private(set) var deviceScanned = false
     @Published private(set) var availableDevices: [IPodDevice] = []
     @Published private(set) var selectedDeviceKey = ""
     @Published private(set) var checkingDevice = false
@@ -412,6 +414,7 @@ final class BridgeModel: ObservableObject {
     }
 
     private func applyDevices(_ devices: [IPodDevice]) {
+        if !deviceScanned { deviceScanned = true }
         if availableDevices != devices { availableDevices = devices }
         if selectedDeviceKey.isEmpty, devices.count == 1 { selectedDeviceKey = devices[0].selectionKey }
         var detected = devices.first(where: { $0.selectionKey == selectedDeviceKey })
@@ -550,6 +553,26 @@ final class BridgeModel: ObservableObject {
                     nativeTask?.stage = "已安全弹出，等待实机检查"
                 }
                 taskDetail = "请在 iPod 原生菜单检查歌单、封面及播放，再记录结果。"
+                refreshDevice()
+            } catch {
+                importing = false; fail("未能安全弹出", error.localizedDescription)
+            }
+        }
+    }
+
+    /// Eject from the redesigned device panel at any idle moment. After a
+    /// verified sync it goes through the task-recording path above.
+    func ejectDevice() {
+        if canEjectNative { ejectNativeDevice(); return }
+        refreshDevice()
+        guard !busy, !importing, let target = device else { return }
+        importing = true; taskDetail = "正在请求系统安全弹出 iPod"
+        workflow = Task {
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try NSWorkspace.shared.unmountAndEjectDevice(at: target.rootURL)
+                }.value
+                importing = false
                 refreshDevice()
             } catch {
                 importing = false; fail("未能安全弹出", error.localizedDescription)
@@ -2162,11 +2185,43 @@ proxy: ""
         }
     }
 
+    /// Whole-library sync used by the redesigned window: every downloaded
+    /// song is offered to the native importer (it skips what the iPod
+    /// already has), independent of the last downloaded playlist. Uses the
+    /// same preview → confirm → backup → verify path as `importMusic`.
+    func previewLibrarySync() {
+        guard !busy, !importing, !loadingLocalState, !shutDown else { return }
+        refreshDevice()
+        guard let target = device else { return }
+        guard target.canImport else {
+            fail("设备暂时无法导入", "请确认 iPod 已以可写方式挂载后重试。")
+            return
+        }
+        if needsNativeInitialization {
+            nativeInitializationAcknowledged = false
+            selectedProfileID = target.identity.profile?.id ?? IPodKnowledge.defaultImportProfileID
+            if !target.identity.allowsManualProfile(selectedProfileID), target.identity.profileID != selectedProfileID {
+                selectedProfileID = IPodKnowledge.profiles.first(where: { target.identity.allowsManualProfile($0.id) })?.id ?? ""
+            }
+            nativePresentation = .initialize(NativeInitializationRequest(device: target))
+            return
+        }
+        guard target.resolvedMode(.native) == .native else {
+            fail("这台设备暂不支持", "当前版本只支持原生 iPod 曲库同步。")
+            return
+        }
+        previewNativeImport(to: target, playlist: nil)
+    }
+
     private func previewNativeImport(to target: IPodDevice) {
+        previewNativeImport(to: target, playlist: selectedPlaylist)
+    }
+
+    private func previewNativeImport(to target: IPodDevice, playlist: PlaylistSelection?) {
         importing = true; failed = false; percent = 0; queue = nil; completed = 0; skipped = 0
         phase = "准备原生导入"; taskTitle = "正在核对歌曲与原生音乐库"
         taskDetail = "预览完成后再由你确认写入"
-        let directory = root, playlist = selectedPlaylist, session = generation
+        let directory = root, session = generation
         workflow = Task {
             do {
                 let plan = try await Task.detached(priority: .userInitiated) { [self] in

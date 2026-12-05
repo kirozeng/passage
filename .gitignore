@@ -21,6 +21,7 @@
 **/.build/
 **/.swiftpm/
 dist/
+dist-preview/
 work/
 amdl
 **/config.yaml

@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @main
@@ -6,6 +7,8 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow!
     private var model: BridgeModel!
+    private var app: AppState!
+    private var languageWatch: AnyCancellable?
 
     static func main() {
         let app = NSApplication.shared
@@ -29,9 +32,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             try? FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
         }
         model = BridgeModel(root: project)
+        app = AppState(model: model)
         installMenus()
-        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 940, height: 640),
-                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+        languageWatch = L.shared.$language.dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.installMenus() }
+        }
+
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
+                          styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                          backing: .buffered, defer: false)
         window.title = "Music Bridge"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
@@ -40,17 +49,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.isRestorable = false
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.isOpaque = true
-        window.backgroundColor = SurfacePalette.windowNSColor
-        window.appearance = NSAppearance(named: .aqua)
+        window.backgroundColor = .black
         window.hasShadow = true
-        window.contentMinSize = NSSize(width: 860, height: 580)
-        let host = NSHostingView(rootView: BridgeView(model: model))
-        host.wantsLayer = true
-        host.layer?.cornerRadius = 24
-        host.layer?.masksToBounds = true
-        window.contentView = host
-        window.setContentSize(NSSize(width: 940, height: 640))
+        window.contentMinSize = NSSize(width: 1040, height: 680)
+        window.contentView = NSHostingView(rootView: AppShell(app: app))
+        window.setContentSize(NSSize(width: 1280, height: 800))
         window.center()
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(nil)
@@ -61,55 +64,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let main = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu(title: "Music Bridge")
-        appMenu.addItem(withTitle: "关于 Music Bridge", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: L.t("关于 Music Bridge", "About Music Bridge"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        let settings = NSMenuItem(title: "设置…", action: #selector(openSettings), keyEquivalent: ",")
+        let settings = NSMenuItem(title: L.t("设置…", "Settings…"), action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self; appMenu.addItem(settings)
-        let logs = NSMenuItem(title: "运行日志…", action: #selector(openLogs), keyEquivalent: "l")
+        let logs = NSMenuItem(title: L.t("运行日志…", "Activity Log…"), action: #selector(openLogs), keyEquivalent: "l")
         logs.target = self; appMenu.addItem(logs)
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "退出 Music Bridge", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: L.t("隐藏 Music Bridge", "Hide Music Bridge"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: L.t("退出 Music Bridge", "Quit Music Bridge"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu; main.addItem(appItem)
-        let edit = NSMenuItem(); edit.submenu = NSMenu(title: "编辑")
-        for (title, selector, key) in [("撤销", "undo:", "z"), ("剪切", "cut:", "x"), ("复制", "copy:", "c"), ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a")] {
-            edit.submenu?.addItem(withTitle: title, action: Selector(selector), keyEquivalent: key)
+
+        let edit = NSMenuItem(); edit.submenu = NSMenu(title: L.t("编辑", "Edit"))
+        for (zh, en, selector, key) in [("撤销", "Undo", "undo:", "z"), ("剪切", "Cut", "cut:", "x"), ("复制", "Copy", "copy:", "c"),
+                                        ("粘贴", "Paste", "paste:", "v"), ("全选", "Select All", "selectAll:", "a")] {
+            edit.submenu?.addItem(withTitle: L.t(zh, en), action: Selector(selector), keyEquivalent: key)
         }
         main.addItem(edit)
-        let go = NSMenuItem(); go.submenu = NSMenu(title: "前往")
-        let goDownload = NSMenuItem(title: "下载", action: #selector(goDownloadPage), keyEquivalent: "1")
-        goDownload.target = self; go.submenu?.addItem(goDownload)
-        let goImport = NSMenuItem(title: "导入", action: #selector(goImportPage), keyEquivalent: "2")
-        goImport.target = self; go.submenu?.addItem(goImport)
-        let goDecode = NSMenuItem(title: "解码", action: #selector(goDecodePage), keyEquivalent: "3")
-        goDecode.target = self; go.submenu?.addItem(goDecode)
-        let goSettings = NSMenuItem(title: "设置", action: #selector(goSettingsPage), keyEquivalent: "4")
-        goSettings.target = self; go.submenu?.addItem(goSettings)
-        main.addItem(go)
-        let windowItem = NSMenuItem(); windowItem.submenu = NSMenu(title: "窗口")
-        windowItem.submenu?.addItem(withTitle: "关闭", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        windowItem.submenu?.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+
+        let windowItem = NSMenuItem(); windowItem.submenu = NSMenu(title: L.t("窗口", "Window"))
+        windowItem.submenu?.addItem(withTitle: L.t("关闭", "Close"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        windowItem.submenu?.addItem(withTitle: L.t("最小化", "Minimize"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
         main.addItem(windowItem)
-        let helpItem = NSMenuItem(); helpItem.submenu = NSMenu(title: "帮助")
-        let guide = NSMenuItem(title: "Music Bridge 使用说明（GitHub）", action: #selector(openGuide), keyEquivalent: "")
+
+        let helpItem = NSMenuItem(); helpItem.submenu = NSMenu(title: L.t("帮助", "Help"))
+        let guide = NSMenuItem(title: L.t("Music Bridge 使用说明（GitHub）", "Music Bridge Guide (GitHub)"), action: #selector(openGuide), keyEquivalent: "")
         guide.target = self; helpItem.submenu?.addItem(guide)
         main.addItem(helpItem)
         NSApp.mainMenu = main
     }
 
-    @objc private func openSettings() { model.settingsExpanded = true }
-    @objc private func openLogs() { model.logsExpanded = true }
-    @objc private func goDownloadPage() { NotificationCenter.default.post(name: .mbGoDownload, object: nil) }
-    @objc private func goImportPage() { NotificationCenter.default.post(name: .mbGoImport, object: nil) }
-    @objc private func goDecodePage() { NotificationCenter.default.post(name: .mbGoDecode, object: nil) }
-    @objc private func goSettingsPage() { NotificationCenter.default.post(name: .mbGoSettings, object: nil) }
+    @objc private func openSettings() { app.settingsOpen = true }
+    @objc private func openLogs() { app.logsOpen = true }
     @objc private func openGuide() {
-        if let url = URL(string: "https://github.com/ZexinLiu725/music-bridge") {
-            NSWorkspace.shared.open(url)
-        }
+        if let url = URL(string: "https://github.com/ZexinLiu725/music-bridge") { NSWorkspace.shared.open(url) }
     }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard !model.importing else {
-            model.log("正在导入音乐，请等待导入结束后关闭窗口。")
+            app.show(title: L.t("正在写入 iPod", "Writing to the iPod"), detail: L.t("请等同步结束后再关闭窗口。", "Wait for the sync to finish before closing."))
             NSSound.beep()
             return false
         }
@@ -118,7 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if model.importing {
-            model.log("正在导入音乐，请等待导入结束后退出。")
+            app.show(title: L.t("正在写入 iPod", "Writing to the iPod"), detail: L.t("请等同步结束后再退出。", "Wait for the sync to finish before quitting."))
             NSSound.beep()
             return .terminateCancel
         }
