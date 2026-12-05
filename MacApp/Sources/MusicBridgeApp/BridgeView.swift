@@ -13,6 +13,7 @@ enum Paint {
     static let placeholder = Color(red: 150/255, green: 154/255, blue: 160/255)
     static let blue = Color(red: 40/255, green: 146/255, blue: 255/255)
     static let green = Color(red: 48/255, green: 176/255, blue: 110/255)
+    static let orange = Color(red: 230/255, green: 126/255, blue: 34/255)
     static let line = Color.black.opacity(0.08)
 }
 
@@ -194,7 +195,7 @@ struct BridgeView: View {
         VStack(spacing: 20) {
             pageHeader("下载", "粘贴歌单链接，剩下的交给它。")
             journeySteps
-            if !model.wrapperReady && !model.appleServiceSeenReady {
+            if model.needsAppleLogin {
                 appleLoginBanner
             }
             sourceCard
@@ -256,11 +257,14 @@ struct BridgeView: View {
     /// way in — instead of letting the first download fail.
     private var appleLoginBanner: some View {
         HStack(spacing: 14) {
+            let signedOut = model.appleLoginState == .signedOut
             Image(systemName: "person.crop.circle.badge.exclamationmark")
-                .font(.system(size: 20)).foregroundStyle(Paint.blue)
+                .font(.system(size: 20)).foregroundStyle(signedOut ? Paint.orange : Paint.blue)
             VStack(alignment: .leading, spacing: 3) {
-                Text("先登录一次 Apple 账号").font(.system(size: 13, weight: .semibold))
-                Text("下载 Apple Music 前要完成一次登录：会自动打开一个登录窗口，在里面输账号和密码，App 不保存。登过一次之后就不用再管。")
+                Text(signedOut ? "Apple 账号未登录" : "先登录一次 Apple 账号").font(.system(size: 13, weight: .semibold))
+                Text(signedOut
+                     ? "下载服务已经启动，但没有可用的 Apple 登录，现在下载会在解密时失败。点右边按钮重新登录；验证码出现后要在 60 秒内输入。"
+                     : "下载 Apple Music 前要完成一次登录：会自动打开一个登录窗口，在里面输账号和密码，App 不保存。登过一次之后就不用再管。")
                     .font(.system(size: 12)).foregroundStyle(Paint.secondary)
                 if let note = model.appleLoginNote {
                     Text(note).font(.system(size: 12, weight: .medium)).foregroundStyle(Paint.blue)

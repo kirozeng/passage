@@ -87,8 +87,8 @@ struct SettingsPage: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Apple 账号").font(.system(size: 15, weight: .semibold))
             HStack {
-                Text(model.wrapperReady ? "下载服务已就绪" : model.connectionDetail)
-                    .foregroundStyle(model.wrapperReady ? Paint.green : Paint.secondary)
+                Text(appleStatusText)
+                    .foregroundStyle(appleStatusColor)
                 Spacer()
                 Button("检查状态") { Task { await model.checkService() } }
                     .disabled(model.checkingService)
@@ -110,6 +110,22 @@ struct SettingsPage: View {
         .padding(23)
         .frame(maxWidth: .infinity, alignment: .leading)
         .floatingSurface()
+    }
+
+    private var appleStatusText: String {
+        switch model.appleLoginState {
+        case .signedIn: return "已登录（地区：\(model.appleRegions.joined(separator: "、"))）· 下载服务已就绪"
+        case .signedOut: return "未登录 · 下载服务已启动，但没有可用的登录"
+        case .unknown: return model.connectionDetail
+        }
+    }
+
+    private var appleStatusColor: Color {
+        switch model.appleLoginState {
+        case .signedIn: return Paint.green
+        case .signedOut: return Paint.orange
+        case .unknown: return Paint.secondary
+        }
     }
 
     /// Full sign-in section for the settings page; the sidebar account

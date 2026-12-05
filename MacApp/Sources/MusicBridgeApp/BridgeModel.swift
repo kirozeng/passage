@@ -101,6 +101,11 @@ enum DownloadStrategy: String {
     case appleFirst, neteaseFirst
 }
 
+/// Apple sign-in as reported by the local wrapper service.
+enum AppleLoginState {
+    case unknown, signedIn, signedOut
+}
+
 @MainActor
 final class BridgeModel: ObservableObject {
     @Published var source = ""
@@ -155,6 +160,17 @@ final class BridgeModel: ObservableObject {
     }
     @Published private(set) var deviceIOFailure = false
     @Published var wrapperReady = false
+    /// What the running service says about the Apple sign-in. `.unknown`
+    /// while the service is not running (it only starts on demand), so a
+    /// stopped service is never mistaken for either answer.
+    @Published private(set) var appleLoginState: AppleLoginState = .unknown
+    /// Storefronts the signed-in account can serve, e.g. ["cn"].
+    @Published private(set) var appleRegions: [String] = []
+    /// The download page asks for a login when the service has said so,
+    /// or on first run before any login has ever been confirmed.
+    var needsAppleLogin: Bool {
+        appleLoginState == .signedOut || (appleLoginState == .unknown && !appleServiceSeenReady)
+    }
     @Published var checkingService = false
     @Published var connectionDetail = "尚未检查本地服务"
     @Published private(set) var neteaseNickname: String?
@@ -246,7 +262,7 @@ final class BridgeModel: ObservableObject {
         usesSystemDeviceProvider = deviceProvider == nil
         originalCover = preferences.object(forKey: "originalCover") as? Bool ?? true
         ipodCover256 = preferences.object(forKey: "ipodCover256") as? Bool ?? true
-        appleServiceSeenReady = preferences.bool(forKey: "appleServiceWasReady")
+        appleServiceSeenReady = preferences.bool(forKey: "appleLoginConfirmed")
         fallbackEnabled = preferences.object(forKey: "fallbackSourceEnabled") as? Bool ?? true
         downloadStrategy = DownloadStrategy(rawValue: preferences.string(forKey: "downloadStrategy") ?? "") ?? .appleFirst
         // Default to the 48 kHz lossless tier: higher sample rates stutter on
@@ -700,14 +716,38 @@ final class BridgeModel: ObservableObject {
             request.timeoutInterval = 2
             let (data, response) = try await URLSession.shared.data(for: request)
             guard !shutDown else { return }
-            let status = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            wrapperReady = (response as? HTTPURLResponse)?.statusCode == 200 && (status?["code"] as? Int) == 0
-            if wrapperReady { appleLoginNote = nil }
-            if wrapperReady, !appleServiceSeenReady {
-                appleServiceSeenReady = true
-                preferences.set(true, forKey: "appleServiceWasReady")
+            // code 0 only means the service answered. Whether an account is
+            // signed in is carried by data.regions; an empty list means no
+            // music/dev token, and every decryption key request will fail.
+            let status: WrapperStatus = (response as? HTTPURLResponse)?.statusCode == 200
+                ? WrapperStatus.parse(data) : .error("HTTP 状态异常")
+            switch status {
+            case .signedIn(let regions):
+                wrapperReady = true
+                appleLoginState = .signedIn
+                appleRegions = regions
+                appleLoginNote = nil
+                if !appleServiceSeenReady {
+                    appleServiceSeenReady = true
+                    preferences.set(true, forKey: "appleLoginConfirmed")
+                }
+                connectionDetail = "Apple 账号已登录（地区：\(regions.joined(separator: "、"))）· 下载服务已就绪"
+            case .signedOut:
+                wrapperReady = false
+                appleLoginState = .signedOut
+                appleRegions = []
+                // Older builds set this flag as soon as the service merely
+                // answered, which hid the login banner for good. Clear it so
+                // the banner comes back until a real login is confirmed.
+                if appleServiceSeenReady {
+                    appleServiceSeenReady = false
+                    preferences.set(false, forKey: "appleLoginConfirmed")
+                }
+                connectionDetail = "Apple 账号未登录：下载服务已启动，但没有可用的登录"
+            case .error(let message):
+                wrapperReady = false
+                connectionDetail = "服务响应异常（\(message)）；点击开始后将重试"
             }
-            connectionDetail = wrapperReady ? "本地下载服务已就绪 · 组件齐全" : "服务响应异常；点击开始后将重试"
         } catch {
             guard !shutDown else { return }
             wrapperReady = false
@@ -757,7 +797,7 @@ final class BridgeModel: ObservableObject {
     /// them. A poll then starts the local service and watches /status
     /// until the fresh login reports ready.
     func openAppleLogin() {
-        guard FileManager.default.fileExists(atPath: wrapperDir.appendingPathComponent("login-local.sh").path) else {
+        guard FileManager.default.isExecutableFile(atPath: wrapperDir.appendingPathComponent("wrapper-lite-qemu").path) else {
             appleLoginNote = "没找到登录组件：先到设置页点「一键备齐组件」，等它装好再回来点登录。"
             fail("找不到登录脚本", "登录组件还没装好：先到设置页点「一键备齐组件」。")
             return
@@ -772,14 +812,24 @@ final class BridgeModel: ObservableObject {
         let script = """
         #!/bin/zsh
         cd "\(wrapperDir.path)"
-        echo "接下来在这个窗口里完成 Apple 登录，一共三步："
+        echo "接下来在这个窗口里完成 Apple 登录："
         echo "1）输入 Apple ID，按回车；"
         echo "2）输入密码，按回车（输密码时屏幕上不会显示字符，这是正常的）；"
-        echo "3）如果 Apple 要二次验证，把受信任设备或手机短信收到的验证码输入这里，按回车。"
+        echo "3）等登录虚拟机启动并连接 Apple。它在 Apple 芯片上用软件模拟运行，可能要一两分钟；"
+        echo "4）出现「2FA code:」后，在 60 秒内输入 6 位验证码并按回车，超时会直接放弃这次登录。"
+        echo "   受信任设备没弹出验证码时：在 iPhone 打开「设置 → 你的名字 → 登录与安全 → 获取验证码」。"
         echo ""
-        ./login-local.sh
+        # Same as the pack's login-local.sh, but read -r keeps backslashes in
+        # the password intact, and the window stays open afterwards.
+        read -r "apple_id?Apple ID: "
+        read -rs "apple_password?Apple ID 密码: "
+        printf '\\n'
+        ./wrapper-lite-qemu --accel tcg --login "$apple_id:$apple_password"
+        unset apple_password
         echo ""
-        echo "登录流程结束。回到 Music Bridge，状态变绿就能开始下载；这个窗口可以关掉。"
+        echo "登录过程已结束。上面出现「login successful」就是成功；出现「login failed」「auth error」或「2FA code timeout」则没有成功。"
+        echo "回到 Music Bridge 看 Apple 账号状态：显示「已登录」才能下载。"
+        read -k1 "?按任意键关闭这个窗口…"
         """
         do {
             try script.write(to: commandURL, atomically: true, encoding: .utf8)
@@ -796,23 +846,29 @@ final class BridgeModel: ObservableObject {
         }
         appleLoginNote = "登录窗口已打开：在那个窗口里输 Apple ID 和密码（输密码时屏幕不显示字符，是正常的）；如果 Apple 要二次验证，验证码会发到该账号的受信任设备或绑定手机号，把它输回那个窗口就行。完成后回到这里，状态会自动变绿。"
         log("已打开登录窗口：在窗口里输入 Apple ID、密码和验证码，完成后回到这里。")
+        appleLoginState = .unknown
         appleLoginPoll?.cancel()
         appleLoginPoll = Task { [weak self] in
-            // The probe alone can never turn the light green: after the
-            // login VM exits, nothing else starts the download service
-            // until a download begins. ensureAppleServiceRunning() is a
-            // no-op while any wrapper VM (the login one included) is up,
-            // so calling it on every pass is safe; once the login lands
-            // it starts the service and the probe sees it come ready.
-            // 180 passes ≈ 15 minutes: typing an Apple ID, password and
-            // a 2FA code regularly outlasted the old 60-pass window.
+            // The login VM only starts after the Apple ID and password have
+            // been typed. Starting the download service before that (as
+            // v8.3 did on the first pass) grabs port 12340 and the data
+            // disk, so the login VM then fails to boot at all. Start the
+            // service only once the login VM has been seen and has exited.
+            // 180 passes ≈ 15 minutes for typing, VM boot and the 2FA code.
+            var sawLogin = false
             for _ in 0..<180 {
                 guard let self, !Task.isCancelled, !self.shutDown else { return }
-                self.ensureAppleServiceRunning()
+                let loginRunning = self.isWrapperQemuRunning(matching: "wrapper-lite-qemu.*--login")
+                if loginRunning { sawLogin = true } else if sawLogin { self.ensureAppleServiceRunning() }
                 await self.checkService()
-                if self.wrapperReady {
+                if self.appleLoginState == .signedIn {
                     self.appleLoginNote = nil
                     self.log("Apple 登录完成，下载服务已就绪。")
+                    return
+                }
+                if sawLogin, !loginRunning, self.appleLoginState == .signedOut {
+                    self.appleLoginNote = "这次登录没有成功：下载服务已启动，但没有拿到 Apple 的登录凭证。看登录窗口最后几行（常见是验证码 60 秒超时或密码不对），然后再点一次「登录 Apple 账号」。"
+                    self.log("Apple 登录未成功：下载服务没有可用的登录。")
                     return
                 }
                 try? await Task.sleep(for: .seconds(5))
@@ -822,11 +878,12 @@ final class BridgeModel: ObservableObject {
         }
     }
 
-    /// True while any wrapper VM (download service or login) is up.
-    private func isWrapperQemuRunning() -> Bool {
+    /// True while any wrapper VM (download service or login) is up; pass a
+    /// different pattern to look for one specific process instead.
+    private func isWrapperQemuRunning(matching pattern: String = "wrapper-lite-macos/qemu/bin/qemu-system") -> Bool {
         let pgrep = Process()
         pgrep.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
-        pgrep.arguments = ["-f", "wrapper-lite-macos/qemu/bin/qemu-system"]
+        pgrep.arguments = ["-f", pattern]
         pgrep.standardOutput = FileHandle.nullDevice
         pgrep.standardError = FileHandle.nullDevice
         try? pgrep.run()
@@ -1427,7 +1484,14 @@ proxy: ""
                          wrapperURL: URL(string: "http://127.0.0.1:12340")!, quality: quality,
                          batchFolder: pendingPlaylist?.name) { [weak self] result in
                 guard let self, self.generation == session else { return }
-                if case .failure(let error) = result { self.fail("下载服务未就绪", error.localizedDescription) }
+                if case .failure(let error) = result {
+                    if case RunnerError.notSignedIn = error {
+                        self.fail("Apple 账号未登录", error.localizedDescription)
+                        Task { await self.checkService() }
+                    } else {
+                        self.fail("下载服务未就绪", error.localizedDescription)
+                    }
+                }
             }
             startSongWatchdog(session: session)
         }

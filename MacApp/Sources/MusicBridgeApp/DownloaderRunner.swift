@@ -148,7 +148,14 @@ final class DownloaderRunner: NSObject {
             case .success:
                 self.emit("wrapper-lite 已就绪")
                 action()
-            case .failure:
+            case .failure(let error):
+                // The service is up and answering, just without a signed-in
+                // account. Starting a second VM would only collide with it
+                // on port 12340 and the data disk.
+                if case RunnerError.notSignedIn = error {
+                    failure(error)
+                    return
+                }
                 if self.wrapperProcess?.isRunning != true {
                     guard let launcherPath, FileManager.default.isExecutableFile(atPath: launcherPath) else {
                         failure(RunnerError.wrapperNotReady("未找到 wrapper-lite 启动脚本。请确认 work/wrapper-lite-macos 已存在。"))
@@ -210,15 +217,21 @@ final class DownloaderRunner: NSObject {
                 action()
             case .failure(let error):
                 guard attempts > 1 else {
+                    if case RunnerError.notSignedIn = error { failure(error); return }
                     let detail = error.localizedDescription
                     failure(RunnerError.wrapperNotReady(
-                        "wrapper-lite 未就绪（\(detail)）。首次使用请在 Terminal 运行 work/wrapper-lite-macos/login-local.sh 完成一次登录。"))
+                        "wrapper-lite 未就绪（\(detail)）。请到设置页点「登录 Apple 账号」完成一次登录。"))
                     return
                 }
+                // A running service that reports no regions will not sign
+                // itself in; allow a few seconds for a fresh boot to load its
+                // token cache, then stop waiting instead of the full 30s.
+                var remaining = attempts - 1
+                if case RunnerError.notSignedIn = error { remaining = min(remaining, 4) }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                     guard self.generation == session else { return }
                     self.waitUntilWrapperReady(wrapperURL: wrapperURL,
-                                               attempts: attempts - 1,
+                                               attempts: remaining,
                                                then: action,
                                                failure: failure)
                 }
@@ -263,16 +276,13 @@ final class DownloaderRunner: NSObject {
                 deliver(.failure(RunnerError.wrapperUnavailable("响应为空")))
                 return
             }
-            do {
-                let envelope = try JSONDecoder().decode(WrapperStatusEnvelope.self, from: data)
-                guard envelope.code == 0 else {
-                    let message = envelope.msg?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "服务返回错误"
-                    deliver(.failure(RunnerError.wrapperUnavailable("code=\(envelope.code) \(message)")))
-                    return
-                }
+            switch WrapperStatus.parse(data) {
+            case .signedIn:
                 deliver(.success(()))
-            } catch {
-                deliver(.failure(RunnerError.wrapperUnavailable("响应不是有效的 JSON：\(error.localizedDescription)")))
+            case .signedOut:
+                deliver(.failure(RunnerError.notSignedIn))
+            case .error(let message):
+                deliver(.failure(RunnerError.wrapperUnavailable(message)))
             }
         }.resume()
     }
@@ -329,9 +339,29 @@ final class DownloaderRunner: NSObject {
     }
 }
 
-private struct WrapperStatusEnvelope: Decodable {
-    let code: Int
-    let msg: String?
+/// wrapper-lite answers /status with code 0 whether or not an account is
+/// signed in; only `data.regions` tells the two apart. An empty list means
+/// the service has no music/dev token, so every /key request fails with
+/// "missing music/dev token, run --login first".
+enum WrapperStatus: Equatable {
+    case signedIn(regions: [String])
+    case signedOut
+    case error(String)
+
+    static func parse(_ data: Data) -> WrapperStatus {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return .error("响应不是有效的 JSON")
+        }
+        guard let code = root["code"] as? Int else { return .error("响应缺少 code") }
+        guard code == 0 else {
+            let message = (root["msg"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "服务返回错误"
+            return .error("code=\(code) \(message)")
+        }
+        let regions = ((root["data"] as? [String: Any])?["regions"] as? [Any] ?? [])
+            .compactMap { $0 as? String }
+            .filter { !$0.isEmpty }
+        return regions.isEmpty ? .signedOut : .signedIn(regions: regions)
+    }
 }
 
 enum RunnerError: LocalizedError {
@@ -341,6 +371,7 @@ enum RunnerError: LocalizedError {
     case wrapperUnavailable(String)
     case wrapperLaunchFailed(String)
     case wrapperNotReady(String)
+    case notSignedIn
 
     var errorDescription: String? {
         switch self {
@@ -350,6 +381,7 @@ enum RunnerError: LocalizedError {
         case .wrapperUnavailable(let message): return "wrapper-lite 不可用：\(message)"
         case .wrapperLaunchFailed(let message): return "启动 wrapper-lite 失败：\(message)"
         case .wrapperNotReady(let message): return message
+        case .notSignedIn: return "Apple 账号尚未登录：下载服务已启动，但没有可用的登录。请到设置页点「登录 Apple 账号」。"
         }
     }
 }
