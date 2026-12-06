@@ -132,6 +132,11 @@ struct UpgradePage: View {
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var segment: Segment = .ready
+    /// The segment bar has scrolled under the toolbar: a copy stays pinned on top.
+    @State private var pinned = false
+    /// Where the segment bar sits in the scrolled content.
+    @State private var barTop: CGFloat = 400
+    private static let pinLine: CGFloat = 54
 
     enum Segment: CaseIterable { case ready, review, missing, waiting, duplicates, done }
 
@@ -164,21 +169,47 @@ struct UpgradePage: View {
     }
 
     var body: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                steps.padding(.top, 26)
-                segments.padding(.top, 34)
-                list.padding(.top, 10)
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    header.id("upgrade-top")
+                    steps.padding(.top, 26).id("upgrade-steps")
+                    segments.padding(.top, 34)
+                        .background {
+                            GeometryReader { geo in
+                                Color.clear
+                                    .preference(key: UpgradeBarOffsetKey.self, value: geo.frame(in: .named("upgrade")).minY)
+                                    .onAppear { barTop = geo.frame(in: .named("upgrade-content")).minY }
+                                    .onChange(of: geo.frame(in: .named("upgrade-content")).minY) { _, top in barTop = top }
+                            }
+                        }
+                    list.padding(.top, 10)
+                }
+                .padding(.horizontal, 48).padding(.top, 92).padding(.bottom, 130)
+                .coordinateSpace(name: "upgrade-content")
             }
-            .padding(.horizontal, 48).padding(.top, 92).padding(.bottom, 130)
+            .coordinateSpace(name: "upgrade")
+            // Only crossing the line re-renders; ordinary scrolling doesn't.
+            .modifier(UpgradeBarTracker(barTop: barTop, line: Self.pinLine) { next in
+                if next != pinned { withAnimation(Motion.pick(Motion.snappy, reduced: reduceMotion)) { pinned = next } }
+            })
+            .mask(
+                LinearGradient(stops: [
+                    .init(color: .clear, location: 0), .init(color: .black, location: 0.1),
+                    .init(color: .black, location: 0.88), .init(color: .clear, location: 1)
+                ], startPoint: .top, endPoint: .bottom)
+            )
+            .overlay(alignment: .top) {
+                if pinned {
+                    pinnedBar { withAnimation(Motion.pick(Motion.spring, reduced: reduceMotion)) { proxy.scrollTo("upgrade-top", anchor: .top) } }
+                        .transition(.opacity.combined(with: .offset(y: -8)))
+                }
+            }
+            .onChange(of: segment) { _, _ in
+                // A new segment starts at its first row, not mid-list.
+                if pinned { proxy.scrollTo("upgrade-steps", anchor: .top) }
+            }
         }
-        .mask(
-            LinearGradient(stops: [
-                .init(color: .clear, location: 0), .init(color: .black, location: 0.1),
-                .init(color: .black, location: 0.88), .init(color: .clear, location: 1)
-            ], startPoint: .top, endPoint: .bottom)
-        )
         .onAppear {
             upgrade.scanDownloads()
             if count(segment) == 0, let first = Segment.allCases.first(where: { count($0) > 0 }) { segment = first }
@@ -296,9 +327,56 @@ struct UpgradePage: View {
         }
     }
 
+    // MARK: Pinned bar
+
+    /// Segments and the actions for the selection, kept in reach while the list scrolls.
+    private func pinnedBar(toTop: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            segmentBar(compact: true)
+            HStack(spacing: 10) {
+                Text(pinnedStatus).font(.system(size: 12)).foregroundStyle(palette.ink2).lineLimit(1)
+                    .contentTransition(.numericText())
+                Spacer(minLength: 8)
+                if app.model.upgradeDownloading {
+                    Button(L.t("停止下载", "Stop")) { app.model.stop() }.buttonStyle(QuietButtonStyle())
+                } else if !upgrade.toDownload.isEmpty {
+                    Button(L.t("下载所选 \(upgrade.toDownload.count) 首", "Download \(upgrade.toDownload.count)")) { app.downloadUpgrades() }
+                        .buttonStyle(QuietButtonStyle())
+                        .disabled(upgrade.busy || app.model.busy)
+                }
+                Button(L.t("写入 iPod…", "Write…")) { withAnimation(Motion.spring) { app.upgradeConfirm = true } }
+                    .buttonStyle(PrimaryButtonStyle(height: 28))
+                    .disabled(!app.canWriteUpgrades)
+                Button(action: toTop) { Image(systemName: "arrow.up").font(.system(size: 11, weight: .semibold)) }
+                    .buttonStyle(QuietButtonStyle())
+                    .help(L.t("回到顶部", "Back to top"))
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.ultraThinMaterial)
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(palette.veil))
+                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.line))
+                .shadow(color: .black.opacity(palette.dark ? 0.35 : 0.08), radius: 14, y: 6)
+        )
+        .padding(.horizontal, 34).padding(.top, Self.pinLine)
+    }
+
+    private var pinnedStatus: String {
+        if case .writing(let done, let total, let what) = upgrade.activity { return "\(what) · \(done) / \(total)" }
+        if case .matching(let done, let total) = upgrade.activity { return L.t("正在匹配 · \(done) / \(total)", "Matching · \(done) / \(total)") }
+        if app.model.upgradeDownloading { return app.model.taskDetail.isEmpty ? L.t("正在下载", "Downloading") : app.model.taskDetail }
+        let selected = upgrade.selection.count
+        if selected == 0 { return L.t("还没勾选歌曲", "Nothing selected") }
+        return L.t("已选 \(selected) 首 · \(upgrade.toWrite.count) 首可写入", "\(selected) selected · \(upgrade.toWrite.count) ready to write")
+    }
+
     // MARK: List
 
-    private var segments: some View {
+    private var segments: some View { segmentBar(compact: false) }
+
+    /// `compact`: the pinned copy, without the settings checkboxes.
+    private func segmentBar(compact: Bool) -> some View {
         HStack(spacing: 4) {
             ForEach(Segment.allCases, id: \.self) { value in
                 let count = count(value)
@@ -320,7 +398,7 @@ struct UpgradePage: View {
                 }
             }
             Spacer()
-            if segment == .ready {
+            if segment == .ready && !compact {
                 Toggle(isOn: Binding(get: { upgrade.organizeIntoLibrary }, set: { upgrade.organizeIntoLibrary = $0 })) {
                     Text(L.t("也整理进 Mac 曲库", "Also add to the Mac library")).font(.system(size: 12)).foregroundStyle(palette.ink2)
                 }
@@ -333,6 +411,8 @@ struct UpgradePage: View {
                 .toggleStyle(.checkbox)
                 .disabled(upgrade.organizeIntoLibrary)
                 .help(L.t("用 Apple Music 的专辑名、曲序、年份和封面替换空白信息。整理进曲库时总是补全。", "Use Apple Music's album, track number, year and artwork. Always on when adding to the library."))
+            }
+            if segment == .ready {
                 Button(L.t("选推荐", "Recommended")) { withAnimation(Motion.snappy) { upgrade.selectRecommended() } }
                     .buttonStyle(QuietButtonStyle())
                     .help(L.t("低于 256 kbps、匹配可靠且不重复的歌。", "Under 256 kbps, confidently matched, not duplicates."))
@@ -381,6 +461,25 @@ struct UpgradePage: View {
         default: return L.t("这里没有歌。", "Nothing here.")
         }
     }
+}
+
+/// Reports whether the segment bar has scrolled above `line`.
+private struct UpgradeBarTracker: ViewModifier {
+    let barTop: CGFloat
+    let line: CGFloat
+    let action: (Bool) -> Void
+    func body(content: Content) -> some View {
+        if #available(macOS 15, *) {
+            content.onScrollGeometryChange(for: Bool.self, of: { barTop - $0.contentOffset.y < line }) { _, past in action(past) }
+        } else {
+            content.onPreferenceChange(UpgradeBarOffsetKey.self) { offset in action(offset < line) }
+        }
+    }
+}
+
+private struct UpgradeBarOffsetKey: PreferenceKey {
+    static let defaultValue: CGFloat = .greatestFiniteMagnitude
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 private struct UpgradeRow: View {
