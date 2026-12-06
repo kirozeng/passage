@@ -8,6 +8,7 @@ struct LibraryColumn: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let columns = [GridItem(.adaptive(minimum: 138, maximum: 190), spacing: 26, alignment: .top)]
+    @StateObject private var wallScroll = ScrollMetrics()
 
     var body: some View {
         ZStack {
@@ -32,7 +33,7 @@ struct LibraryColumn: View {
                 VStack(alignment: .leading, spacing: 0) {
                     header
                     if app.source == .ipod {
-                        IPodContent(app: app, columns: columns, open: { open(.ipod($0)) })
+                        IPodContent(app: app, open: { open(.ipod($0)) })
                             .transition(.opacity)
                     } else {
                         libraryContent.transition(.opacity)
@@ -46,6 +47,7 @@ struct LibraryColumn: View {
                         Color.clear.preference(key: WallOffsetKey.self, value: geo.frame(in: .named("wall")).minY)
                     }
                 }
+                .background(ScrollProbe(metrics: wallScroll))
                 .id(Self.top)
                 .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.filter)
                 .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.source)
@@ -65,6 +67,9 @@ struct LibraryColumn: View {
                     .init(color: .black.opacity(0.35), location: 0.94), .init(color: .clear, location: 1)
                 ], startPoint: .top, endPoint: .bottom)
             )
+            .overlay(alignment: .trailing) {
+                FastScrollBar(metrics: wallScroll).padding(.top, 64).padding(.bottom, 28).padding(.trailing, 4)
+            }
             // A new tab, filter or search starts at the top instead of mid-list.
             .onChange(of: app.source) { _, _ in scrollToTop(proxy, animated: false) }
             .onChange(of: app.filter) { _, _ in if app.headerCollapsed { scrollToTop(proxy) } }
@@ -315,42 +320,102 @@ struct AlbumCard: View {
 /// The iPod tab: its albums as a wall, then every other song as a selectable list.
 struct IPodContent: View {
     @ObservedObject var app: AppState
-    let columns: [GridItem]
     let open: (String) -> Void
     @Environment(\.palette) private var palette
 
+    /// Measured width of the column, for laying albums out in rows.
+    @State private var width: CGFloat = 0
+
+    private enum Row: Identifiable {
+        case banner, albumsTitle(Int), albums([IPodAlbum], first: Bool), songsTitle(Int), songs([IPodTrack]), empty
+        var id: String {
+            switch self {
+            case .banner: return "banner"
+            case .albumsTitle: return "albums-title"
+            case .albums(let list, _): return "albums-" + (list.first?.id ?? "")
+            case .songsTitle: return "songs-title"
+            case .songs(let list): return "songs-" + (list.first?.dbid ?? "")
+            case .empty: return "empty"
+            }
+        }
+    }
+
+    /// Same sizing as the library grid: as many 138-pt columns as fit, each up to 190 pt.
+    private var layout: (count: Int, size: CGFloat) {
+        let spacing: CGFloat = 26
+        let count = max(1, Int((width + spacing) / (138 + spacing)))
+        return (count, min(190, (width - spacing * CGFloat(count - 1)) / CGFloat(count)))
+    }
+
+    // One lazy list for albums and songs. A lazy grid followed by a lazy list
+    // re-estimates the grid when its last row leaves the screen and throws the
+    // scroll position back by thousands of points.
+    private var rows: [Row] {
+        let albums = app.ipodSections.flatMap(\.albums), loose = app.ipodLooseTracks
+        var rows: [Row] = []
+        if app.ipodQuery.isEmpty { rows.append(.banner) }
+        if !albums.isEmpty {
+            rows.append(.albumsTitle(albums.count))
+            let count = layout.count
+            for start in stride(from: 0, to: albums.count, by: count) {
+                rows.append(.albums(Array(albums[start..<min(start + count, albums.count)]), first: start == 0))
+            }
+        }
+        if !loose.isEmpty {
+            rows.append(.songsTitle(loose.count))
+            // Songs go in blocks about as tall as a row of albums, so the list's
+            // estimate for rows not built yet stays close and the scroll bar holds still.
+            let block = max(1, Int(((layout.size + 80) / 38).rounded()))
+            for start in stride(from: 0, to: loose.count, by: block) {
+                rows.append(.songs(Array(loose[start..<min(start + block, loose.count)])))
+            }
+        }
+        if albums.isEmpty && loose.isEmpty { rows.append(.empty) }
+        return rows
+    }
+
     var body: some View {
-        let sections = app.ipodSections, loose = app.ipodLooseTracks
-        VStack(alignment: .leading, spacing: 0) {
-            if app.ipodQuery.isEmpty { UpgradeBanner(app: app) }
-            if !sections.isEmpty {
-                sectionTitle(L.t("专辑", "Albums"), L.albums(sections.reduce(0) { $0 + $1.albums.count }))
-                LazyVGrid(columns: columns, alignment: .leading, spacing: 34) {
-                    ForEach(sections.flatMap(\.albums)) { album in
-                        IPodAlbumCard(album: album, canRemove: app.canModifyIPod,
-                                      onOpen: { open(album.id) },
-                                      onRemove: { app.requestRemoval(album.tracks, title: album.title) })
-                    }
+        LazyVStack(alignment: .leading, spacing: 0) {
+            if width > 0 {
+                ForEach(rows) { row in view(for: row) }
+            }
+        }
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
+    }
+
+    @ViewBuilder private func view(for row: Row) -> some View {
+        switch row {
+        case .banner:
+            UpgradeBanner(app: app)
+        case .albumsTitle(let count):
+            sectionTitle(L.t("专辑", "Albums"), L.albums(count))
+        case .albums(let list, let first):
+            let size = layout.size
+            HStack(alignment: .top, spacing: 26) {
+                ForEach(list) { album in
+                    IPodAlbumCard(album: album, canRemove: app.canModifyIPod,
+                                  onOpen: { open(album.id) },
+                                  onRemove: { app.requestRemoval(album.tracks, title: album.title) })
+                        .frame(width: size)
                 }
-                .padding(.top, 20)
+                Spacer(minLength: 0)
             }
-            if !loose.isEmpty {
-                sectionTitle(L.t("其他歌曲", "Other Songs"), L.songs(loose.count))
-                LazyVStack(spacing: 0) {
-                    ForEach(loose) { track in
-                        IPodSongRow(track: track, selected: app.ipodSelection.contains(track.dbid), canRemove: app.canModifyIPod) {
-                            withAnimation(Motion.snappy) {
-                                if app.ipodSelection.contains(track.dbid) { app.ipodSelection.remove(track.dbid) } else { app.ipodSelection.insert(track.dbid) }
-                            }
-                        } onRemove: { app.requestRemoval([track], title: track.title) }
-                    }
+            .padding(.top, first ? 20 : 34)
+        case .songsTitle(let count):
+            sectionTitle(L.t("其他歌曲", "Other Songs"), L.songs(count)).padding(.bottom, 12)
+        case .songs(let list):
+            VStack(spacing: 0) {
+                ForEach(list) { track in
+                    IPodSongRow(track: track, selected: app.ipodSelection.contains(track.dbid), canRemove: app.canModifyIPod) {
+                        withAnimation(Motion.snappy) {
+                            if app.ipodSelection.contains(track.dbid) { app.ipodSelection.remove(track.dbid) } else { app.ipodSelection.insert(track.dbid) }
+                        }
+                    } onRemove: { app.requestRemoval([track], title: track.title) }
                 }
-                .padding(.top, 12)
             }
-            if sections.isEmpty && loose.isEmpty {
-                Text(L.t("没有找到匹配的歌曲。", "No matching songs."))
-                    .font(.system(size: 13)).foregroundStyle(palette.ink2).padding(.top, 60).frame(maxWidth: .infinity)
-            }
+        case .empty:
+            Text(L.t("没有找到匹配的歌曲。", "No matching songs."))
+                .font(.system(size: 13)).foregroundStyle(palette.ink2).padding(.top, 60).frame(maxWidth: .infinity)
         }
     }
 

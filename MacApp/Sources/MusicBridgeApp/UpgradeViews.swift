@@ -34,6 +34,18 @@ extension AppState {
         }
     }
 
+    /// Lossy songs still on the iPod that were not upgraded.
+    var remainingLossy: [IPodTrack] {
+        let ids = Set(upgrade.pending.map(\.dbid))
+        return library.deviceTracks.filter { ids.contains($0.dbid) }
+    }
+
+    /// Hands the songs that weren't upgraded to the regular delete confirmation.
+    func requestRemainingRemoval() {
+        guard !upgrade.busy, !model.upgradeDownloading else { return }
+        requestRemoval(remainingLossy, title: L.t("未升级的有损歌曲", "Songs not upgraded"))
+    }
+
     var canWriteUpgrades: Bool {
         canModifyIPod && !upgrade.busy && !model.upgradeDownloading && !upgrade.toWrite.isEmpty
     }
@@ -134,6 +146,7 @@ struct UpgradePage: View {
     @State private var segment: Segment = .ready
     /// The segment bar has scrolled under the toolbar: a copy stays pinned on top.
     @State private var pinned = false
+    @StateObject private var scroll = ScrollMetrics()
     /// Where the segment bar sits in the scrolled content.
     @State private var barTop: CGFloat = 400
     private static let pinLine: CGFloat = 54
@@ -187,6 +200,7 @@ struct UpgradePage: View {
                 }
                 .padding(.horizontal, 48).padding(.top, 92).padding(.bottom, 130)
                 .coordinateSpace(name: "upgrade-content")
+                .background(ScrollProbe(metrics: scroll))
             }
             .coordinateSpace(name: "upgrade")
             // Only crossing the line re-renders; ordinary scrolling doesn't.
@@ -199,6 +213,9 @@ struct UpgradePage: View {
                     .init(color: .black, location: 0.88), .init(color: .clear, location: 1)
                 ], startPoint: .top, endPoint: .bottom)
             )
+            .overlay(alignment: .trailing) {
+                FastScrollBar(metrics: scroll).padding(.top, pinned ? 150 : 64).padding(.bottom, 28).padding(.trailing, 4)
+            }
             .overlay(alignment: .top) {
                 if pinned {
                     pinnedBar { withAnimation(Motion.pick(Motion.spring, reduced: reduceMotion)) { proxy.scrollTo("upgrade-top", anchor: .top) } }
@@ -233,6 +250,18 @@ struct UpgradePage: View {
                 .font(.system(size: 12)).foregroundStyle(palette.ink2)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 640, alignment: .leading)
+            let remaining = upgrade.pending.count
+            if !upgrade.done.isEmpty && remaining > 0 {
+                Button { app.requestRemainingRemoval() } label: {
+                    Label(L.t("删除其余 \(remaining) 首未升级的歌…", "Remove the other \(L.songs(remaining)) not upgraded…"), systemImage: "trash")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .buttonStyle(QuietButtonStyle())
+                .padding(.leading, -10)
+                .disabled(!app.canModifyIPod || upgrade.busy || app.model.upgradeDownloading)
+                .help(L.t("已升级 \(upgrade.done.count) 首。其余有损歌曲（可升级、需确认、找不到、未匹配）一起从 iPod 删除，删除前会再确认。",
+                          "\(L.songs(upgrade.done.count)) upgraded. The other lossy songs are removed from the iPod together; you confirm first."))
+            }
         }
     }
 
@@ -377,6 +406,31 @@ struct UpgradePage: View {
 
     /// `compact`: the pinned copy, without the settings checkboxes.
     private func segmentBar(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            tabRow(compact: compact)
+            // On a line of their own so the tabs keep their full names in a narrow window.
+            if segment == .ready && !compact {
+                HStack(spacing: 18) { upgradeOptions }.padding(.leading, 8)
+            }
+        }
+    }
+
+    @ViewBuilder private var upgradeOptions: some View {
+            Toggle(isOn: Binding(get: { upgrade.organizeIntoLibrary }, set: { upgrade.organizeIntoLibrary = $0 })) {
+                Text(L.t("也整理进 Mac 曲库", "Also add to the Mac library")).font(.system(size: 12)).foregroundStyle(palette.ink2)
+            }
+            .toggleStyle(.checkbox)
+            .help(L.t("写入 iPod 后，把无损文件按新下载的方式放进曲库；曲库里已有同一首时只留音质更好的。iPod 上的歌名、专辑等改成和文件一致，同步时不会重复。",
+                      "After writing, the lossless file joins the library like a new download; if the album already has the song, only the better file stays. The iPod entry takes the file's tags so syncing won't add it twice."))
+            Toggle(isOn: Binding(get: { upgrade.fillAlbumInfo || upgrade.organizeIntoLibrary }, set: { upgrade.fillAlbumInfo = $0 })) {
+                Text(L.t("补全专辑信息和封面", "Fill in album info & artwork")).font(.system(size: 12)).foregroundStyle(palette.ink2)
+            }
+            .toggleStyle(.checkbox)
+            .disabled(upgrade.organizeIntoLibrary)
+            .help(L.t("用 Apple Music 的专辑名、曲序、年份和封面替换空白信息。整理进曲库时总是补全。", "Use Apple Music's album, track number, year and artwork. Always on when adding to the library."))
+    }
+
+    private func tabRow(compact: Bool) -> some View {
         HStack(spacing: 4) {
             ForEach(Segment.allCases, id: \.self) { value in
                 let count = count(value)
@@ -398,20 +452,6 @@ struct UpgradePage: View {
                 }
             }
             Spacer()
-            if segment == .ready && !compact {
-                Toggle(isOn: Binding(get: { upgrade.organizeIntoLibrary }, set: { upgrade.organizeIntoLibrary = $0 })) {
-                    Text(L.t("也整理进 Mac 曲库", "Also add to the Mac library")).font(.system(size: 12)).foregroundStyle(palette.ink2)
-                }
-                .toggleStyle(.checkbox)
-                .help(L.t("写入 iPod 后，把无损文件按新下载的方式放进曲库；曲库里已有同一首时只留音质更好的。iPod 上的歌名、专辑等改成和文件一致，同步时不会重复。",
-                          "After writing, the lossless file joins the library like a new download; if the album already has the song, only the better file stays. The iPod entry takes the file's tags so syncing won't add it twice."))
-                Toggle(isOn: Binding(get: { upgrade.fillAlbumInfo || upgrade.organizeIntoLibrary }, set: { upgrade.fillAlbumInfo = $0 })) {
-                    Text(L.t("补全专辑信息和封面", "Fill in album info & artwork")).font(.system(size: 12)).foregroundStyle(palette.ink2)
-                }
-                .toggleStyle(.checkbox)
-                .disabled(upgrade.organizeIntoLibrary)
-                .help(L.t("用 Apple Music 的专辑名、曲序、年份和封面替换空白信息。整理进曲库时总是补全。", "Use Apple Music's album, track number, year and artwork. Always on when adding to the library."))
-            }
             if segment == .ready {
                 Button(L.t("选推荐", "Recommended")) { withAnimation(Motion.snappy) { upgrade.selectRecommended() } }
                     .buttonStyle(QuietButtonStyle())
