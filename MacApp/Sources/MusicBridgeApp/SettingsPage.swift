@@ -196,7 +196,7 @@ struct SettingsPage: View {
                         Button("检查连接") { Task { await model.checkService() } }
                             .disabled(model.checkingService)
                     }
-                    actionRow("在 Finder 中显示下载目录") { NSWorkspace.shared.open(model.root) }
+                    actionRow("在 Finder 中显示下载目录") { NSWorkspace.shared.open(MusicFolder.base(root: model.root)) }
                     actionRow("导出当前歌单到文件夹…") { model.exportCurrentPlaylist() }
                         .disabled(model.selectedPlaylist == nil)
                     actionRow("重建媒体库（清除旧专辑条目）", destructive: true) { model.rebuildMediaLibrary() }

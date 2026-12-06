@@ -33,6 +33,9 @@ struct DownloadJobEntry: Codable, Equatable {
     var neteaseID: String? = nil
     /// The track's ID on QQ Music / Kugou for entries from those platforms.
     var platformID: String? = nil
+    /// Set for iPod upgrade runs: the database id of the iPod song this
+    /// download replaces.
+    var upgradeID: String? = nil
 }
 
 struct DownloadJobReport: Codable, Equatable {

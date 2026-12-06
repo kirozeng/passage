@@ -109,7 +109,7 @@ enum IPodExport {
         var errorDescription: String? { message }
     }
 
-    nonisolated static func folder(root: URL) -> URL { root.appendingPathComponent("iPod Exports", isDirectory: true) }
+    nonisolated static func folder(root: URL) -> URL { MusicFolder.base(root: root).appendingPathComponent(MusicFolder.exportsName, isDirectory: true) }
 
     nonisolated static func copy(_ tracks: [IPodTrack], from device: IPodDevice, root: URL) throws -> URL {
         let fm = FileManager.default

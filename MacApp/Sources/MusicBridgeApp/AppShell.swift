@@ -49,6 +49,16 @@ private struct ShellContent: View {
                     .transition(.opacity)
                     .zIndex(11)
             }
+            if let plan = app.musicMove {
+                MusicMoveSheet(app: app, plan: plan)
+                    .transition(.opacity)
+                    .zIndex(12)
+            }
+            if app.upgradeConfirm {
+                UpgradeSheet(app: app)
+                    .transition(.opacity)
+                    .zIndex(11)
+            }
             if app.sync.phase == .confirm {
                 SyncSheet(app: app)
                     .transition(.opacity)
@@ -135,7 +145,7 @@ struct Toolbar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Scrolled past the big title: tabs to the left of the link field, filter to the right.
-    private var collapsed: Bool { showsField && app.headerCollapsed && app.openAlbum == nil }
+    private var collapsed: Bool { showsField && app.headerCollapsed && app.openAlbum == nil && !app.upgradeOpen }
 
     var body: some View {
         VStack {

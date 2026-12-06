@@ -151,6 +151,35 @@ struct NativeLibraryService: Sendable {
         }
     }
 
+    /// Swaps the audio file of existing entries in place. The entry itself is kept,
+    /// so play counts, ratings, date added and playlists survive. With `backup`
+    /// the database folders are copied first.
+    func upgrade(_ items: [UpgradePlanItem], expectedTotal: Int, backup: Bool, on device: IPodDevice) throws -> IPodUpgradeResult {
+        guard !items.isEmpty else { throw NativeLibraryFailure(message: "没有要升级的歌曲。") }
+        var saved: URL?
+        if backup {
+            let control = device.rootURL.appendingPathComponent("iPod_Control")
+            let target = root.appendingPathComponent("work/ipod-upgrades/\(Self.stamp())/backup")
+            for folder in ["iTunes", "Artwork"] {
+                let files = try snapshot(control.appendingPathComponent(folder))
+                try copySnapshot(files, from: control.appendingPathComponent(folder), to: target.appendingPathComponent(folder))
+            }
+            guard FileManager.default.fileExists(atPath: target.appendingPathComponent("iTunes/iTunesDB").path) else { throw NativeImportError.backupFailed }
+            saved = target
+        }
+        struct Result: Decodable { let upgraded: Int; let total: Int }
+        do {
+            let data = try invoke(["action":"upgrade", "mount":device.rootURL.path, "expectedTotal":expectedTotal,
+                                   "folder":UpgradePaths.folder(root: root).path, "items":items.map(\.json)],
+                                  device: device, timeout: 120 + Double(items.count) * 30)
+            let result = try JSONDecoder().decode(Result.self, from: data)
+            return IPodUpgradeResult(upgraded: result.upgraded, total: result.total, backup: saved)
+        } catch {
+            let note = saved.map { " 数据库备份：\($0.path)" } ?? ""
+            throw NativeLibraryFailure(message: "升级未确认完成：\(error.localizedDescription)\(note)")
+        }
+    }
+
     private static func stamp() -> String {
         let formatter = DateFormatter(); formatter.dateFormat = "yyyyMMdd-HHmmss"
         return formatter.string(from: Date()) + "-" + UUID().uuidString.prefix(4)
@@ -185,7 +214,7 @@ struct NativeLibraryService: Sendable {
         }
     }
 
-    private func invoke(_ input: [String: Any], device: IPodDevice) throws -> Data {
+    private func invoke(_ input: [String: Any], device: IPodDevice, timeout: TimeInterval = 120) throws -> Data {
         try validateMount(device)
         let engine = try NativeIPodImporter(root: root).verifiedEngineURL()
         let helper = root.appendingPathComponent("script/native_library.cjs")
@@ -203,7 +232,7 @@ struct NativeLibraryService: Sendable {
         env["BUN_BE_BUN"] = "1"
         process.environment = env; process.standardInput = stdin; process.standardOutput = stdout; process.standardError = FileHandle.nullDevice
         try process.run()
-        let deadline = Date().addingTimeInterval(120)
+        let deadline = Date().addingTimeInterval(timeout)
         while process.isRunning {
             if Task.isCancelled || Date() > deadline || (try? validateMount(device)) == nil {
                 process.terminate()

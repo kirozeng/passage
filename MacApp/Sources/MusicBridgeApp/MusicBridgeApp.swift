@@ -110,6 +110,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if app.musicMoving != nil {
+            app.show(.warning, title: L.t("正在移动音乐库", "Moving the music library"), detail: L.t("请等移动结束后再退出。", "Wait for the move to finish before quitting."))
+            NSSound.beep()
+            return .terminateCancel
+        }
         if model.importing {
             app.show(.warning, title: L.t("正在写入 iPod", "Writing to the iPod"), detail: L.t("请等同步结束后再退出。", "Wait for the sync to finish before quitting."))
             NSSound.beep()

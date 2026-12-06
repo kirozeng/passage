@@ -1379,6 +1379,10 @@ proxy: ""
 """
 
     private func applyDownloadSettings() throws {
+        // A library on a disconnected drive must not send downloads elsewhere
+        // (writing under /Volumes would silently fill the system disk).
+        guard MusicFolder.isReachable(root: root) else { throw MusicFolder.unreachable(root: root) }
+        try updateSaveFolders()
         let configURL = root.appendingPathComponent("config.yaml")
         if !FileManager.default.fileExists(atPath: configURL.path) {
             try Self.defaultDownloaderConfig.write(to: configURL, atomically: true, encoding: .utf8)
@@ -1389,6 +1393,17 @@ proxy: ""
         // amdl embeds synced lyrics itself when embed-lrc is on; pin it so a
         // hand-edited config cannot silently turn lyric embedding off.
         try DownloadConfiguration.settingEmbedLyrics(true, in: withCover).write(to: configURL, atomically: true, encoding: .utf8)
+    }
+
+    /// Points the downloader's save folders at the current music folder.
+    func updateSaveFolders() throws {
+        let configURL = root.appendingPathComponent("config.yaml")
+        if !FileManager.default.fileExists(atPath: configURL.path) {
+            try Self.defaultDownloaderConfig.write(to: configURL, atomically: true, encoding: .utf8)
+        }
+        let config = try String(contentsOf: configURL, encoding: .utf8)
+        let updated = MusicFolder.configuring(config, root: root)
+        if updated != config { try updated.write(to: configURL, atomically: true, encoding: .utf8) }
     }
 
     private func receive(_ line: String) {
@@ -1463,6 +1478,19 @@ proxy: ""
                 job.entries[idx].state = .failed
                 job.entries[idx].detail = "未发现新文件"
                 log("下载失败：\(job.entries[idx].title)（未发现新文件）")
+            } else if let dbid = job.entries[idx].upgradeID {
+                // Move the song out of the downloads at once, so it never
+                // shows up as a new song in the library or the sync.
+                let file = changed.map(\.url).first { UpgradePaths.isIncoming($0) && $0.pathExtension.lowercased() != "lrc" }
+                if let file, (try? UpgradePaths.adopt(file, dbid: dbid, root: directory)) != nil {
+                    job.entries[idx].state = .downloaded
+                    job.entries[idx].detail = nil
+                } else {
+                    job.entries[idx].state = .failed
+                    job.entries[idx].detail = "下载的文件没能存入升级文件夹"
+                    log("下载失败：\(job.entries[idx].title)（文件未存入升级文件夹）")
+                }
+                onUpgradeChange?()
             } else {
                 job.entries[idx].state = .downloaded
                 job.entries[idx].detail = changed.map { $0.url.lastPathComponent }.joined(separator: "、")
@@ -1504,8 +1532,9 @@ proxy: ""
             runner.start(binaryPath: componentsRoot.appendingPathComponent("amdl").path,
                          workingDirectory: root.path, urls: [url],
                          wrapperLauncherPath: wrapperDir.appendingPathComponent("start-local.sh").path,
-                         wrapperURL: URL(string: "http://127.0.0.1:12340")!, quality: quality,
-                         batchFolder: pendingPlaylist?.name) { [weak self] result in
+                         wrapperURL: URL(string: "http://127.0.0.1:12340")!,
+                         quality: isUpgradeJob ? .lossless : quality,
+                         batchFolder: isUpgradeJob ? UpgradePaths.incomingFolder : pendingPlaylist?.name) { [weak self] result in
                 guard let self, self.generation == session else { return }
                 if case .failure(let error) = result {
                     if case RunnerError.notSignedIn = error {
@@ -1622,7 +1651,7 @@ proxy: ""
               let folderName = DownloaderRunner.sanitizedBatchFolder(selection.name) else { return }
         let targets = job.entries.indices.filter { job.entries[$0].neteaseID != nil }
         guard !targets.isEmpty else { return }
-        let folder = root.appendingPathComponent("AM-DL downloads").appendingPathComponent(folderName)
+        let folder = MusicFolder.downloads(root: root).appendingPathComponent(folderName)
         let client = FallbackSourceClient(cookieHeader: neteaseCookieHeader)
         phase = "正在从网易云直下"
         var fetchedCount = 0
@@ -1653,6 +1682,7 @@ proxy: ""
     /// end-of-run report.
     private func wrapUpDownload() {
         guard busy else { return }
+        if isUpgradeJob { finishUpgradeDownload(); return }
         progressMonitor?.cancel()
         songWatchdog?.cancel()
         let session = generation
@@ -1671,7 +1701,7 @@ proxy: ""
                 let skippedIndices = job.entries.indices.filter { job.entries[$0].state == .skipped && job.entries[$0].neteaseID != nil }
                 if !skippedIndices.isEmpty {
                     phase = "正在尝试备用源"
-                    let folder = directory.appendingPathComponent("AM-DL downloads").appendingPathComponent(folderName)
+                    let folder = MusicFolder.downloads(root: directory).appendingPathComponent(folderName)
                     let client = FallbackSourceClient(cookieHeader: self.neteaseCookieHeader)
                     var fetchedCount = 0
                     var annotatedCount = 0
@@ -1825,6 +1855,84 @@ proxy: ""
             }
             refreshDevice()
         }
+    }
+
+    // MARK: iPod upgrade downloads
+
+    nonisolated static let upgradeJobID = "ipod-upgrade"
+    private var isUpgradeJob: Bool { downloadJob?.id == Self.upgradeJobID }
+    var upgradeDownloading: Bool { busy && isUpgradeJob }
+    /// Called whenever an upgrade song lands in its folder and when a run ends.
+    var onUpgradeChange: (() -> Void)?
+
+    /// Downloads lossless versions of iPod songs, one per song, into
+    /// "iPod Upgrades/<dbid>.m4a". Nothing is written to the iPod here.
+    @discardableResult
+    func startUpgradeDownload(_ items: [UpgradeItem]) -> Bool {
+        guard !busy, !importing, !loadingLocalState, !shutDown else { return false }
+        let entries = items.compactMap { item -> DownloadJobEntry? in
+            guard let hit = item.hit else { return nil }
+            var entry = DownloadJobEntry(title: item.title, artist: item.artist, album: hit.album, url: hit.url, state: .pending)
+            entry.upgradeID = item.dbid
+            return entry
+        }
+        guard !entries.isEmpty else { return false }
+        let now = Date()
+        downloadJob = DownloadJob(id: Self.upgradeJobID, name: "iPod 音质升级", sourceURL: "", createdAt: now, updatedAt: now, entries: entries)
+        persistJob()
+        refreshReviewable()
+        pendingPlaylist = nil; downloadIssue = nil; neteasePrefetchNotes = [:]; jobCurrentIndex = nil
+        busy = true; failed = false; percent = 0; completed = 0; skipped = 0; queue = entries.count
+        generation = UUID()
+        let session = generation
+        phase = "正在准备"; taskTitle = "iPod 音质升级"; taskDetail = "下载 \(entries.count) 首无损版本"
+        log("iPod 音质升级：开始下载 \(entries.count) 首无损版本。")
+        workflow = Task { [self] in
+            do {
+                try applyDownloadSettings()
+                let service = importer
+                let directory = root
+                let scan = Task.detached(priority: .utility) { service.snapshotAudioFiles(in: directory) }
+                let files = await withTaskCancellationHandler(operation: { await scan.value }, onCancel: { scan.cancel() })
+                try Task.checkCancellation()
+                guard session == generation else { return }
+                snapshot = files
+                startNextJobSong(session: session)
+            } catch {
+                guard !Task.isCancelled, session == generation else { return }
+                fail("下载没有完成", error.localizedDescription)
+            }
+        }
+        return true
+    }
+
+    private func finishUpgradeDownload() {
+        progressMonitor?.cancel()
+        songWatchdog?.cancel()
+        snapshot.removeAll()
+        // Leftovers (covers, partial files) in the transient folder go away.
+        let incoming = MusicFolder.downloads(root: root).appendingPathComponent(UpgradePaths.incomingFolder)
+        try? FileManager.default.removeItem(at: incoming)
+        busy = false; percent = 100
+        if var job = downloadJob {
+            job.finishedAt = Date()
+            job.updatedAt = Date()
+            let names = { (state: DownloadJobEntryState) -> [String] in
+                job.entries.filter { $0.state == state }.map { $0.artist.isEmpty ? $0.title : "\($0.title) · \($0.artist)" }
+            }
+            job.report = DownloadJobReport(generatedAt: Date(), downloaded: names(.downloaded), skipped: names(.skipped),
+                                           failed: names(.failed), timedOut: names(.timedOut))
+            downloadJob = job
+            persistJob()
+            let done = job.entries.filter { $0.state == .downloaded }.count
+            let missed = job.entries.count - done
+            completed = done
+            phase = "下载完成"
+            taskTitle = "iPod 音质升级 · 已下载 \(done) 首"
+            taskDetail = missed > 0 ? "\(missed) 首没下到，可以稍后重试" : "还没写入 iPod，回到升级页确认后写入"
+            log("iPod 音质升级：下载 \(done) 首，未完成 \(missed) 首。")
+        }
+        onUpgradeChange?()
     }
 
     /// Export the current playlist's local files to a folder the user

@@ -117,14 +117,16 @@ struct SettingsPanel: View {
             }
             section(L.t("曲库", "Library")) {
                 Button {
-                    let folder = app.model.root.appendingPathComponent("AM-DL downloads")
-                    NSWorkspace.shared.open(FileManager.default.fileExists(atPath: folder.path) ? folder : app.model.root)
+                    let folder = MusicFolder.downloads(root: app.model.root)
+                    NSWorkspace.shared.open(FileManager.default.fileExists(atPath: folder.path) ? folder : MusicFolder.base(root: app.model.root))
                 } label: {
                     row(icon: "folder", title: "AM-DL downloads", detail: libraryDetail) {
                         Image(systemName: "arrow.up.forward").font(.system(size: 11, weight: .semibold)).foregroundStyle(palette.ink3)
                     }
                 }
                 .buttonStyle(RowButtonStyle())
+                divider
+                MusicFolderRow(app: app)
             }
             section(L.t("组件", "Components")) {
                 HStack(spacing: 6) {

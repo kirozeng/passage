@@ -16,6 +16,7 @@ final class AppState: ObservableObject {
     let model: BridgeModel
     let library: LibraryStore
     let sync: SyncCoordinator
+    let upgrade: UpgradeCoordinator
 
     @Published var filter: Filter = .all
     @Published var source: LibrarySource = .library
@@ -24,6 +25,13 @@ final class AppState: ObservableObject {
     @Published private(set) var removing = false
     @Published var ipodQuery = ""
     @Published var ipodSelection: Set<String> = []
+    /// The lossless-upgrade page is showing in place of the iPod wall.
+    @Published var upgradeOpen = false
+    @Published var upgradeConfirm = false
+    /// Moving the music folder: the plan awaiting confirmation, then the progress.
+    @Published var musicMove: MusicMovePlan?
+    @Published var musicMoving: MusicMoveProgress?
+    var musicMoveTask: Task<Void, Never>?
     @Published var focusCover: URL?
     @Published var settingsOpen = false
     @Published var logsOpen = false
@@ -53,12 +61,18 @@ final class AppState: ObservableObject {
         self.model = model
         library = LibraryStore(root: model.root)
         sync = SyncCoordinator(model: model)
+        upgrade = UpgradeCoordinator(root: model.root)
         library.rescan()
         library.refreshDevice(model.device)
 
         // Forward nested changes so views can observe a single object.
         library.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
         sync.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
+        upgrade.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
+        model.onUpgradeChange = { [weak self] in self?.upgrade.scanDownloads() }
+        model.$busy.removeDuplicates().filter { !$0 }.sink { [weak self] _ in
+            DispatchQueue.main.async { self?.upgrade.scanDownloads() }
+        }.store(in: &bag)
         model.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
 
         model.$device.removeDuplicates().sink { [weak self] device in
@@ -88,14 +102,25 @@ final class AppState: ObservableObject {
         }.store(in: &bag)
         // Leave the iPod tab and any iPod album page when the device goes away.
         library.$deviceTracks.sink { [weak self] tracks in
-            guard let self, tracks.isEmpty else { return }
+            guard let self else { return }
+            DispatchQueue.main.async { self.upgrade.sync(with: tracks) }
+            guard tracks.isEmpty else { return }
             DispatchQueue.main.async {
+                self.upgradeOpen = false; self.upgradeConfirm = false
                 if self.source == .ipod { self.source = .library }
                 if case .ipod? = self.openAlbum { self.openAlbum = nil }
             }
         }.store(in: &bag)
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in self?.library.rescan() }.store(in: &bag)
+        // A library on a drive that isn't connected looks empty; say why.
+        if !MusicFolder.isReachable(root: model.root) {
+            let root = model.root
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                self?.show(.warning, title: L.t("音乐库所在的磁盘没有连接", "The music library's drive isn't connected"),
+                           detail: MusicFolder.unreachable(root: root).message)
+            }
+        }
     }
 
     // MARK: Derived
@@ -368,6 +393,7 @@ final class AppState: ObservableObject {
         if queuePaused { return L.t("已暂停", "Paused") }
         if model.componentsMissing { return L.t("等待下载组件", "Waiting for components") }
         if model.needsAppleLogin { return L.t("等待登录 Apple 账号", "Waiting for Apple sign-in") }
+        if musicMoving != nil { return L.t("音乐库移动完成后继续", "Continues after the library moves") }
         if model.importing || !(sync.phase == .idle || sync.phase == .done) { return L.t("写入 iPod 后继续", "Continues after the iPod sync") }
         return nil
     }

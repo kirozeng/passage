@@ -142,6 +142,53 @@ try {
       const left = new Set(db.getTracks().map(h => String(db.getTrackData(h).dbid)));
       if (after !== before - ids.length || ids.some(id => left.has(id))) fail('删除后回读不符，请保留连接并检查备份。');
       console.log(JSON.stringify({success:true, removed: ids.length, total: after, fileErrors: fileErrors.length}));
+    } else if (input.action === 'upgrade') {
+      // Same steps as podkit's own upgrade: swap the audio file inside the
+      // existing entry, then update the technical fields. Play counts, rating,
+      // date added and playlist membership belong to the entry and stay.
+      const items = input.items;
+      if (!Array.isArray(items) || items.length === 0 || items.length > 200) fail('升级列表无效。');
+      if (typeof input.folder !== 'string' || fs.realpathSync(input.folder) !== input.folder) fail('升级文件夹无效。');
+      const inside = file => typeof file === 'string' && fs.existsSync(file) && fs.realpathSync(file).startsWith(input.folder + path.sep);
+      const allowed = ['filetype','bitrate','duration','sampleRate','album','albumArtist','trackNumber','discNumber','year','genre'];
+      db = binding.parse(root);
+      const before = db.getTracks().length;
+      if (before !== input.expectedTotal) fail('iPod 曲库已变化，请刷新后再升级。');
+      const music = path.join(root, 'iPod_Control/Music') + path.sep;
+      const seen = new Set();
+      const plan = items.map(item => {
+        if (!/^[0-9]{1,20}$/.test(item.dbid || '') || seen.has(item.dbid)) fail('升级列表无效。');
+        seen.add(item.dbid);
+        if (!inside(item.file) || (item.cover && !inside(item.cover))) fail('升级文件不在升级文件夹里。');
+        const index = db.getTrackByDbId(BigInt(item.dbid));
+        if (index === null || index === undefined || index < 0) fail('有歌曲已不在 iPod 上，请刷新后再升级。');
+        const old = db.getTrackFilePath(index);
+        if (!old || !path.resolve(old).startsWith(music)) fail('设备歌曲路径无效。');
+        const fields = {};
+        for (const key of allowed) if (item.fields && item.fields[key] !== undefined) fields[key] = item.fields[key];
+        if (fields.filetype !== 'Apple Lossless audio file' || !(fields.duration > 0)) fail('升级文件信息不完整。');
+        const data = db.getTrackData(index);
+        return {...item, fields, plays: data.playCount || 0, rating: data.rating || 0, bytes: fs.statSync(item.file).size};
+      });
+      for (const item of plan) {
+        const index = db.getTrackByDbId(BigInt(item.dbid));
+        db.replaceTrackFile(index, item.file);
+        db.updateTrack(index, item.fields);
+        if (item.cover) db.setTrackThumbnails(index, item.cover);
+      }
+      db.write(); db.close(); db = binding.parse(root);
+      const after = db.getTracks().length;
+      if (after !== before) fail('升级后曲目数量不符，请保留连接并检查备份。');
+      for (const item of plan) {
+        const index = db.getTrackByDbId(BigInt(item.dbid));
+        if (index === null || index === undefined || index < 0) fail('升级后有歌曲找不到了，请保留连接并检查备份。');
+        const data = db.getTrackData(index);
+        const file = db.getTrackFilePath(index);
+        if (!file || !fs.existsSync(file) || fs.statSync(file).size !== item.bytes) fail('升级后的文件大小不符，请保留连接并检查备份。');
+        if ((data.playCount || 0) !== item.plays || (data.rating || 0) !== item.rating) fail('升级后播放记录不符，请保留连接并检查备份。');
+        if (data.filetype !== 'Apple Lossless audio file') fail('升级后的格式信息不符，请保留连接并检查备份。');
+      }
+      console.log(JSON.stringify({success:true, upgraded: plan.length, total: after}));
     } else fail('未知的曲库操作。');
   } finally { if (db) db.close(); }
 } catch (error) {

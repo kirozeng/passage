@@ -236,7 +236,7 @@ struct IPodImporter: Sendable {
         }
 
         if let entries = try? FileManager.default.contentsOfDirectory(
-            at: workingDirectory,
+            at: MusicFolder.base(root: workingDirectory),
             includingPropertiesForKeys: [.isDirectoryKey],
             options: [.skipsHiddenFiles]
         ) {
@@ -298,7 +298,8 @@ struct IPodImporter: Sendable {
     func audioFiles(in workingDirectory: URL) -> [(url: URL, root: URL)] {
         var files: [(url: URL, root: URL)] = []
         for root in sourceRoots(in: workingDirectory) {
-            files.append(contentsOf: enumerateAudioFiles(in: root).map { (url: $0, root: root) })
+            // Upgrade downloads replace songs already on the iPod; they are never new songs.
+            files.append(contentsOf: enumerateAudioFiles(in: root).filter { !UpgradePaths.isIncoming($0) }.map { (url: $0, root: root) })
         }
         return files.sorted { $0.url.path.localizedStandardCompare($1.url.path) == .orderedAscending }
     }

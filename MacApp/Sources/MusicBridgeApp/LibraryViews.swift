@@ -15,11 +15,15 @@ struct LibraryColumn: View {
                 AlbumDetail(app: app, ref: ref)
                     .id(ref)
                     .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.985)), removal: .opacity))
+            } else if app.upgradeOpen && app.source == .ipod {
+                UpgradePage(app: app)
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.985)), removal: .opacity))
             } else {
                 wall.transition(.opacity)
             }
         }
         .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.openAlbum)
+        .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.upgradeOpen)
     }
 
     private var wall: some View {
@@ -318,6 +322,7 @@ struct IPodContent: View {
     var body: some View {
         let sections = app.ipodSections, loose = app.ipodLooseTracks
         VStack(alignment: .leading, spacing: 0) {
+            if app.ipodQuery.isEmpty { UpgradeBanner(app: app) }
             if !sections.isEmpty {
                 sectionTitle(L.t("专辑", "Albums"), L.albums(sections.reduce(0) { $0 + $1.albums.count }))
                 LazyVGrid(columns: columns, alignment: .leading, spacing: 34) {

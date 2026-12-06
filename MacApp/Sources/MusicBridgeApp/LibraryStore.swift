@@ -161,12 +161,12 @@ final class LibraryStore: ObservableObject {
 
     nonisolated static func scanFolders(root: URL) -> [LibraryAlbum] {
         let fm = FileManager.default
-        let sources = ((try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? [])
+        let sources = ((try? fm.contentsOfDirectory(at: MusicFolder.base(root: root), includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? [])
             .filter { $0.lastPathComponent.hasPrefix("AM-DL") }
         var byFolder: [URL: [URL]] = [:]
         for source in sources {
             guard let walker = fm.enumerator(at: source, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) else { continue }
-            for case let file as URL in walker where audioExtensions.contains(file.pathExtension.lowercased()) {
+            for case let file as URL in walker where audioExtensions.contains(file.pathExtension.lowercased()) && !UpgradePaths.isIncoming(file) {
                 byFolder[file.deletingLastPathComponent(), default: []].append(file)
             }
         }

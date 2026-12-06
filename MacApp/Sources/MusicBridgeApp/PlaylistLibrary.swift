@@ -298,7 +298,7 @@ struct PlaylistLibrary: Sendable {
     func renumberBatchFolder(for selection: PlaylistSelection) -> (renamed: Int, unmatched: Int) {
         guard let folderName = DownloaderRunner.sanitizedBatchFolder(selection.name) else { return (0, 0) }
         let fm = FileManager.default
-        let downloadRoots = ((try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [])
+        let downloadRoots = ((try? fm.contentsOfDirectory(at: MusicFolder.base(root: root), includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.lastPathComponent.hasPrefix("AM-DL") }
         guard let folder = downloadRoots.map({ $0.appendingPathComponent(folderName) })
             .first(where: { fm.fileExists(atPath: $0.path) }),
@@ -379,7 +379,7 @@ struct PlaylistLibrary: Sendable {
     func writeM3U(for selection: PlaylistSelection) -> Int {
         guard let folderName = DownloaderRunner.sanitizedBatchFolder(selection.name) else { return 0 }
         let fm = FileManager.default
-        let downloadRoots = ((try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [])
+        let downloadRoots = ((try? fm.contentsOfDirectory(at: MusicFolder.base(root: root), includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.lastPathComponent.hasPrefix("AM-DL") }
         guard let folder = downloadRoots.map({ $0.appendingPathComponent(folderName) })
             .first(where: { fm.fileExists(atPath: $0.path) }),

@@ -114,6 +114,21 @@ struct AppleMusicCatalogClient: Sendable {
         return CatalogMatchResult(urls: urls, matched: urls.count, skipped: skipped, tracks: tracks, matchedQueries: matchedQueries, reviews: reviews)
     }
 
+    /// The web player's public token for catalog search (no account involved).
+    func developerToken() async throws -> String { try await fetchDeveloperToken() }
+
+    /// One song, for upgrading a file already on the iPod: the confident
+    /// catalog match, or the closest rejected candidate with the reason.
+    func lookup(title: String, artist: String, durationMs: Int?, token: String) async throws -> CatalogLookup {
+        let outcome = try await search(query: CatalogTrackQuery(title: title, artist: artist), token: token,
+                                       requiredAlbum: nil, expectedDurationMs: durationMs)
+        if let song = outcome.song { return CatalogLookup(hit: song.hit, reason: nil) }
+        if let review = outcome.review, let rejected = outcome.rejected {
+            return CatalogLookup(hit: rejected.hit, reason: review.reason, confident: false)
+        }
+        return CatalogLookup(hit: nil, reason: nil)
+    }
+
     private func fetchDeveloperToken() async throws -> String {
         var homeRequest = URLRequest(url: URL(string: "https://music.apple.com/\(storefront)")!)
         homeRequest.setValue("Music Bridge/1.0", forHTTPHeaderField: "User-Agent")
@@ -142,6 +157,7 @@ struct AppleMusicCatalogClient: Sendable {
     private struct SearchOutcome {
         let song: CatalogSong?
         let review: CatalogReviewCandidate?
+        var rejected: CatalogSong? = nil
     }
 
     private func search(query: CatalogTrackQuery, token: String, requiredAlbum: String?, expectedDurationMs: Int?) async throws -> SearchOutcome {
@@ -182,7 +198,7 @@ struct AppleMusicCatalogClient: Sendable {
                                                 candidateDurationMs: bestRejected.song.durationMs,
                                                 score: bestRejected.song.score,
                                                 reason: bestRejected.reason)
-            return SearchOutcome(song: nil, review: review)
+            return SearchOutcome(song: nil, review: review, rejected: bestRejected.song)
         }
         return SearchOutcome(song: nil, review: nil)
     }
@@ -209,7 +225,12 @@ struct AppleMusicCatalogClient: Sendable {
         request.setValue("https://music.apple.com", forHTTPHeaderField: "Origin")
         request.setValue("Music Bridge/1.0", forHTTPHeaderField: "User-Agent")
 
-        let (data, response) = try await URLSession.shared.data(for: request)
+        var (data, response) = try await URLSession.shared.data(for: request)
+        // Long runs (hundreds of songs) can hit the rate limit; back off and retry.
+        for wait in [4, 10, 25] where (response as? HTTPURLResponse)?.statusCode == 429 {
+            try await Task.sleep(nanoseconds: UInt64(wait) * 1_000_000_000)
+            (data, response) = try await URLSession.shared.data(for: request)
+        }
         guard let http = response as? HTTPURLResponse else { throw AppleMusicCatalogError.invalidResponse }
         guard http.statusCode == 200 else { throw AppleMusicCatalogError.serviceUnavailable(http.statusCode) }
         let envelope = try JSONDecoder().decode(CatalogSearchEnvelope.self, from: data)
@@ -237,13 +258,20 @@ struct AppleMusicCatalogClient: Sendable {
             guard titleScore >= 0.70,
                   Self.isLiveVersion(query.title) == Self.isLiveVersion(candidate.attributes.name + " " + (candidate.attributes.albumName ?? "")),
                   query.artist.isEmpty || artistScore >= 0.45 || creditedInTitle else { return nil }
+            let attributes = candidate.attributes
             let song = CatalogSong(
-                title: candidate.attributes.name,
-                artist: candidate.attributes.artistName,
-                album: candidate.attributes.albumName,
+                title: attributes.name,
+                artist: attributes.artistName,
+                album: attributes.albumName,
                 url: url,
                 score: score(query: query, candidate: candidate),
-                durationMs: candidate.attributes.durationInMillis
+                durationMs: attributes.durationInMillis,
+                trackNumber: attributes.trackNumber,
+                discNumber: attributes.discNumber,
+                year: attributes.releaseDate.flatMap { Int($0.prefix(4)) },
+                genre: attributes.genreNames?.first { $0 != "音乐" && $0 != "Music" },
+                artwork: attributes.artwork?.url?
+                    .replacingOccurrences(of: "{w}", with: "600").replacingOccurrences(of: "{h}", with: "600")
             )
             let durationOK: Bool
             if let expected = expectedDurationMs, let actual = song.durationMs {
@@ -297,8 +325,8 @@ struct AppleMusicCatalogClient: Sendable {
         // as "Rui En 芮恩" or "夢飛船 (Dreamz FM)" arrive as one string, and
         // comparing them whole scores near zero even when a part matches
         // exactly.
-        let queryParts = lhs.split(whereSeparator: { "&,、/()（） ".contains($0) }).map(String.init)
-        let candidateParts = rhs.split(whereSeparator: { "&,、/()（） ".contains($0) }).map(String.init)
+        let queryParts = lhs.split(whereSeparator: { "&+,、/()（） ".contains($0) }).map(String.init)
+        let candidateParts = rhs.split(whereSeparator: { "&+,、/()（） ".contains($0) }).map(String.init)
         let partBest = queryParts.map { part in
             candidateParts.map { similarity(part, $0) }.max() ?? 0
         }.reduce(0, +) / Double(max(1, queryParts.count))
@@ -379,11 +407,17 @@ private struct CatalogSearchSong: Decodable {
 }
 
 private struct CatalogSearchAttributes: Decodable {
+    struct Artwork: Decodable { let url: String? }
     let name: String
     let artistName: String
     let url: String?
     let albumName: String?
     let durationInMillis: Int?
+    let trackNumber: Int?
+    let discNumber: Int?
+    let releaseDate: String?
+    let genreNames: [String]?
+    let artwork: Artwork?
 }
 
 private struct CatalogSong: Sendable {
@@ -393,4 +427,36 @@ private struct CatalogSong: Sendable {
     let url: String
     let score: Double
     let durationMs: Int?
+    var trackNumber: Int? = nil
+    var discNumber: Int? = nil
+    var year: Int? = nil
+    var genre: String? = nil
+    var artwork: String? = nil
+
+    var hit: CatalogHit {
+        CatalogHit(title: title, artist: artist, album: album, url: url, durationMs: durationMs, score: score,
+                   trackNumber: trackNumber, discNumber: discNumber, year: year, genre: genre, artwork: artwork)
+    }
+}
+
+/// A catalog song with the album details needed to fill in an iPod entry.
+struct CatalogHit: Codable, Equatable, Sendable {
+    let title: String
+    let artist: String
+    let album: String?
+    let url: String
+    let durationMs: Int?
+    let score: Double
+    let trackNumber: Int?
+    let discNumber: Int?
+    let year: Int?
+    let genre: String?
+    let artwork: String?
+}
+
+struct CatalogLookup: Sendable {
+    let hit: CatalogHit?
+    /// Why the closest candidate was not accepted automatically.
+    let reason: String?
+    var confident = true
 }
