@@ -53,6 +53,11 @@ final class L: ObservableObject {
     nonisolated static func songs(_ n: Int) -> String { isEnglish ? "\(n) \(n == 1 ? "song" : "songs")" : "\(n) 首" }
     nonisolated static func albums(_ n: Int) -> String { isEnglish ? "\(n) \(n == 1 ? "album" : "albums")" : "\(n) 张专辑" }
     nonisolated static func gb(_ bytes: Int64) -> String { String(format: "%.1f GB", Double(bytes) / 1_000_000_000) }
+    /// One decimal under 100 MB so similar songs can be told apart.
+    nonisolated static func fileSize(_ bytes: Int64) -> String {
+        let mb = Double(bytes) / 1_000_000
+        return mb < 100 ? String(format: "%.1f MB", mb) : String(format: "%.0f MB", mb)
+    }
     nonisolated static func mb(_ bytes: Int64) -> String {
         bytes >= 1_000_000_000 ? gb(bytes) : String(format: "%.0f MB", Double(bytes) / 1_000_000)
     }

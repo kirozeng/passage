@@ -33,7 +33,17 @@ struct IPodTrack: Decodable, Identifiable, Hashable, Sendable {
     let hasArtwork: Bool
     /// Relative path on the iPod, e.g. "iPod_Control/Music/F12/ABCD.m4a".
     let path: String?
+    /// kbps. Optional so older cached reads still decode.
+    var bitrate: Int?
+    var playCount: Int?
+    /// Unix seconds; 0 when never.
+    var timePlayed: Int?
+    var timeAdded: Int?
     var id: String { dbid }
+
+    var plays: Int { playCount ?? 0 }
+    var lastPlayed: Date? { (timePlayed ?? 0) > 0 ? Date(timeIntervalSince1970: TimeInterval(timePlayed!)) : nil }
+    var added: Date? { (timeAdded ?? 0) > 0 ? Date(timeIntervalSince1970: TimeInterval(timeAdded!)) : nil }
 }
 
 struct IPodRemovalResult: Sendable {

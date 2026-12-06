@@ -267,3 +267,27 @@ struct Glass: ViewModifier {
 extension View {
     func glass(_ radius: CGFloat) -> some View { modifier(Glass(radius: radius)) }
 }
+
+// MARK: Floating pills
+
+/// The one look for everything that floats over the library: notices and
+/// the selection bar share height, radius, width and shadow, sit centred
+/// at the bottom of the library column and stack instead of overlapping.
+enum FloatingPill {
+    static let height: CGFloat = 54
+    static let maxWidth: CGFloat = 520
+    static let spacing: CGFloat = 10
+    static let bottomInset: CGFloat = 28
+    static let transition = AnyTransition.move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.96, anchor: .bottom))
+}
+
+extension View {
+    func floatingPill() -> some View {
+        self
+            .padding(.leading, 20).padding(.trailing, 10)
+            .frame(minHeight: FloatingPill.height)
+            .glass(FloatingPill.height / 2)
+            .shadow(color: .black.opacity(0.25), radius: 24, y: 10)
+            .frame(maxWidth: FloatingPill.maxWidth)
+    }
+}

@@ -93,8 +93,8 @@ struct DeviceStage: View {
                 .clipShape(RoundedRectangle(cornerRadius: 3.5, style: .continuous))
                 .offset(x: width * DeviceArt.screen.minX, y: height * DeviceArt.screen.minY)
                 .opacity(device == nil ? 0 : 1)
-            // Moving sheen that follows the pointer.
-            RadialGradient(colors: [.white.opacity(0.45), .clear], center: glare, startRadius: 0, endRadius: width * 0.7)
+            // A faint sheen that drifts with the pointer: a hint of glass, not a spotlight.
+            RadialGradient(colors: [.white.opacity(0.14), .white.opacity(0.04), .clear], center: glare, startRadius: 0, endRadius: width * 0.6)
                 .blendMode(.softLight)
                 .frame(width: width, height: height)
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -113,8 +113,9 @@ struct DeviceStage: View {
             case .active(let point):
                 let x = point.x / width - 0.5, y = point.y / height - 0.5
                 withAnimation(.interactiveSpring(response: 0.5, dampingFraction: 0.8)) {
-                    tilt = CGSize(width: x * 10, height: -y * 8)
-                    glare = UnitPoint(x: x + 0.5, y: y + 0.5)
+                    tilt = CGSize(width: x * 8, height: -y * 6)
+                    // The sheen lags the pointer so it slides rather than tracks.
+                    glare = UnitPoint(x: x * 0.6 + 0.4, y: y * 0.6 + 0.35)
                 }
             case .ended:
                 withAnimation(Motion.spring) { tilt = .zero; glare = UnitPoint(x: 0.3, y: 0.2) }

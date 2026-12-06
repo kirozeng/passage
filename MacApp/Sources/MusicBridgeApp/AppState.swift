@@ -8,7 +8,10 @@ import SwiftUI
 @MainActor
 final class AppState: ObservableObject {
     enum Filter: String, CaseIterable { case all, pending, onDevice }
-    struct Toast: Identifiable, Equatable { let id = UUID(); let title: String; let detail: String }
+    struct Toast: Identifiable, Equatable {
+        enum Kind { case success, info, warning }
+        let id = UUID(); let kind: Kind; let title: String; let detail: String
+    }
 
     let model: BridgeModel
     let library: LibraryStore
@@ -26,6 +29,17 @@ final class AppState: ObservableObject {
     @Published var logsOpen = false
     @Published var toast: Toast?
     @Published private(set) var downloadStartedAt: Date?
+    /// Links waiting behind the current download.
+    @Published private(set) var downloadQueue: [QueuedLink] = DownloadQueueStore.load() {
+        didSet { DownloadQueueStore.save(downloadQueue) }
+    }
+    /// The link being downloaded right now, when it came through the queue.
+    @Published private(set) var currentLink: QueuedLink?
+    /// Set when the user stops a download; the queue waits until resumed.
+    /// Links restored from a previous launch also start out paused.
+    @Published private(set) var queuePaused = !DownloadQueueStore.load().isEmpty
+    /// Bumped on every accepted paste so the link field can acknowledge it.
+    @Published private(set) var queueAck = 0
 
     private var bag: Set<AnyCancellable> = []
     private var pollTask: Task<Void, Never>?
@@ -49,13 +63,18 @@ final class AppState: ObservableObject {
         model.$busy.removeDuplicates().sink { [weak self] busy in self?.downloadStateChanged(busy) }.store(in: &bag)
         model.$failed.removeDuplicates().sink { [weak self] failed in
             guard failed, let self else { return }
-            DispatchQueue.main.async { self.show(title: self.model.taskTitle, detail: self.model.taskDetail) }
+            DispatchQueue.main.async { self.show(.warning, title: self.model.taskTitle, detail: self.model.taskDetail) }
         }.store(in: &bag)
         model.$appleLoginNote.removeDuplicates().sink { [weak self] note in
             guard let note, !note.isEmpty else { return }
-            DispatchQueue.main.async { self?.show(title: L.t("Apple 账号", "Apple account"), detail: note) }
+            DispatchQueue.main.async { self?.show(.info, title: L.t("Apple 账号", "Apple account"), detail: note) }
         }.store(in: &bag)
+        // The queue holds while the iPod is being written or Apple sign-in is missing.
+        model.$importing.removeDuplicates().filter { !$0 }.sink { [weak self] _ in self?.pumpQueueSoon() }.store(in: &bag)
+        model.$loadingLocalState.removeDuplicates().filter { !$0 }.sink { [weak self] _ in self?.pumpQueueSoon() }.store(in: &bag)
+        model.$appleLoginNote.sink { [weak self] _ in self?.pumpQueueSoon() }.store(in: &bag)
         sync.$phase.removeDuplicates().sink { [weak self] phase in
+            if phase == .idle || phase == .done { self?.pumpQueueSoon() }
             guard phase == .done, let self else { return }
             DispatchQueue.main.async {
                 if let device = self.model.device { Task.detached(priority: .userInitiated) { IPodFlush.flush(device) } }
@@ -278,33 +297,119 @@ final class AppState: ObservableObject {
             case .success(let result):
                 self.model.log("已从 iPod 删除 \(result.removed) 首；数据库备份：\(result.backup.path)")
                 let exported = exportFirst && !onlyOnIPod.isEmpty
-                self.show(title: L.t("已从 iPod 删除 \(result.removed) 首", "Removed \(L.songs(result.removed)) from the iPod"),
+                self.show(.success, title: L.t("已从 iPod 删除 \(result.removed) 首", "Removed \(L.songs(result.removed)) from the iPod"),
                           detail: exported ? L.t("\(onlyOnIPod.count) 首已先拷贝到 “iPod Exports” 文件夹。iPod 现在有 \(result.total) 首。",
                                                  "\(L.songs(onlyOnIPod.count)) were copied to the “iPod Exports” folder first. The iPod now has \(L.songs(result.total)).")
                                            : L.t("iPod 现在有 \(result.total) 首。删除前的数据库已备份。", "The iPod now has \(L.songs(result.total)). The database was backed up first."))
             case .failure(let error):
                 self.model.log("iPod 删除失败：\(error.localizedDescription)")
-                self.show(title: L.t("删除没有完成", "Couldn't remove the songs"), detail: error.localizedDescription)
+                self.show(.warning, title: L.t("删除没有完成", "Couldn't remove the songs"), detail: error.localizedDescription)
             }
         }
     }
 
     // MARK: Actions
 
+    /// Paste as many links as you like: the first starts right away when
+    /// nothing is downloading, the rest wait their turn.
     func submitLink(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !model.busy else { return }
-        model.source = trimmed
+        let parsed = QueuedLink.links(in: text)
+        guard !parsed.links.isEmpty else {
+            if !text.trimmed.isEmpty {
+                show(.warning, title: L.t("链接暂不识别", "Link not recognised"),
+                     detail: L.t("支持 Apple Music 专辑、单曲和歌单，以及网易云、QQ 音乐、酷狗歌单链接。",
+                                 "Apple Music albums, songs and playlists, and NetEase, QQ Music or Kugou playlists are supported."))
+            }
+            return
+        }
+        let known = Set(downloadQueue.map(\.url) + [currentLink?.url].compactMap { $0 })
+        let fresh = parsed.links.filter { !known.contains($0.url) }
+        guard !fresh.isEmpty else {
+            show(.info, title: L.t("已经在下载列表里了", "Already in the list"), detail: "")
+            return
+        }
+        withAnimation(Motion.spring) { downloadQueue.append(contentsOf: fresh) }
+        queueAck += 1
+        if !model.busy { queuePaused = false }
+        if parsed.unrecognized > 0 {
+            show(.warning, title: L.t("有 \(parsed.unrecognized) 个链接没有识别", "\(parsed.unrecognized) link(s) not recognised"),
+                 detail: L.t("其余 \(fresh.count) 个已加入下载列表。", "The other \(fresh.count) were added to the list."))
+        }
+        pumpQueue()
+    }
+
+    /// Stops the current download and holds the queue until resumed.
+    func stopDownload() {
+        guard model.busy else { return }
+        queuePaused = true
         model.startOrStop()
     }
 
-    func stopDownload() { if model.busy { model.startOrStop() } }
+    func resumeQueue() { queuePaused = false; pumpQueue() }
 
-    func show(title: String, detail: String) {
+    func removeQueued(_ link: QueuedLink) {
+        withAnimation(Motion.spring) { downloadQueue.removeAll { $0.id == link.id } }
+    }
+
+    func clearQueue() { withAnimation(Motion.spring) { downloadQueue.removeAll() } }
+
+    func moveQueuedToFront(_ link: QueuedLink) {
+        guard let index = downloadQueue.firstIndex(of: link), index > 0 else { return }
+        withAnimation(Motion.spring) { downloadQueue.insert(downloadQueue.remove(at: index), at: 0) }
+    }
+
+    /// Why the next link is not starting, if it is held back.
+    var queueHold: String? {
+        if downloadQueue.isEmpty || model.busy { return nil }
+        if queuePaused { return L.t("已暂停", "Paused") }
+        if model.componentsMissing { return L.t("等待下载组件", "Waiting for components") }
+        if model.needsAppleLogin { return L.t("等待登录 Apple 账号", "Waiting for Apple sign-in") }
+        if model.importing || !(sync.phase == .idle || sync.phase == .done) { return L.t("写入 iPod 后继续", "Continues after the iPod sync") }
+        return nil
+    }
+
+    private var pumpTask: Task<Void, Never>?
+
+    /// Starts the next link once the engine has settled from the last one.
+    private func pumpQueueSoon() {
+        pumpTask?.cancel()
+        pumpTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 900_000_000)
+            guard !Task.isCancelled else { return }
+            self?.pumpQueue()
+        }
+    }
+
+    private func pumpQueue() {
+        guard !model.busy, !queuePaused, queueHold == nil, let next = downloadQueue.first else { return }
+        currentLink = next
+        model.source = next.url
+        model.startOrStop()
+        if model.busy || model.failed {
+            withAnimation(Motion.spring) { downloadQueue.removeAll { $0.id == next.id } }
+        }
+        if !model.busy {
+            // Rejected outright (the failure is already shown): move on.
+            // Not started at all (the engine is still restoring state): retry later.
+            currentLink = nil
+            if model.failed { pumpQueueSoon() }
+        }
+    }
+
+    func show(_ kind: Toast.Kind = .info, title: String, detail: String) {
+        withAnimation(Motion.spring) { toast = Toast(kind: kind, title: L.engineText(title), detail: L.engineText(detail)) }
+        scheduleToastDismiss(after: kind == .warning ? 9 : 5)
+    }
+
+    /// Hovering a notice keeps it; leaving gives a short moment before it goes.
+    func holdToast(_ hovering: Bool) {
+        if hovering { toastTask?.cancel() } else if toast != nil { scheduleToastDismiss(after: 2.5) }
+    }
+
+    private func scheduleToastDismiss(after seconds: Double) {
         toastTask?.cancel()
-        withAnimation(Motion.spring) { toast = Toast(title: L.engineText(title), detail: L.engineText(detail)) }
         toastTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 7_000_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             guard !Task.isCancelled else { return }
             withAnimation(Motion.spring) { self?.toast = nil }
         }
@@ -337,6 +442,8 @@ final class AppState: ObservableObject {
             }
         } else {
             library.rescan()
+            currentLink = nil
+            pumpQueueSoon()
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                 guard let self, !self.model.busy else { return }
                 self.downloadStartedAt = nil

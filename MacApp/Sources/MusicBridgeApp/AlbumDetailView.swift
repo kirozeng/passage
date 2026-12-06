@@ -10,8 +10,39 @@ private struct SongRow: Identifiable {
     let artist: String?
     let duration: Int?          // ms
     let spec: String?
+    let bytes: Int64?
     let needsDecision: Bool
     let onIPod: IPodTrack?
+    let file: URL?
+
+    /// Everything that doesn't earn a column, shown on hover.
+    var details: String {
+        var lines: [String] = []
+        if let file { lines.append(file.lastPathComponent) } else if let path = onIPod?.path { lines.append(path) }
+        if let track = onIPod {
+            if let added = track.added { lines.append(L.t("加入 iPod：", "Added to iPod: ") + SongRow.dates.string(from: added)) }
+            if let played = track.lastPlayed { lines.append(L.t("上次播放：", "Last played: ") + SongRow.dates.string(from: played)) }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    static let dates: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .none
+        return formatter
+    }()
+}
+
+/// Fixed column widths so every row and the header line up.
+private enum SongColumns {
+    static let number: CGFloat = 22
+    static let format: CGFloat = 132
+    static let size: CGFloat = 58
+    static let plays: CGFloat = 40
+    static let duration: CGFloat = 44
+    static let status: CGFloat = 18
+    static let spacing: CGFloat = 12
 }
 
 /// The album page: large cover, facts, and the song list. Opens in place of the wall.
@@ -156,9 +187,12 @@ struct AlbumDetail: View {
                 let spec = index < local.trackSpecs.count ? local.trackSpecs[index] : nil
                 let decision = spec.map { NativeAudioPlanner.decision(spec: $0, extension: url.pathExtension.lowercased(), profile: app.profile).0 }
                 let number = Int(url.lastPathComponent.prefix { $0.isNumber }) ?? index + 1
+                let bytes = index < local.trackBytes.count ? local.trackBytes[index] : nil
                 return SongRow(id: url.path, number: number, title: LibraryStore.songTitle(from: url), artist: nil,
-                               duration: durations[url.path], spec: spec.map(Self.specText),
-                               needsDecision: decision == .deferred, onIPod: index < matches.count ? matches[index] : nil)
+                               duration: durations[url.path],
+                               spec: spec.map { Self.specText($0, bytes: bytes, duration: durations[url.path]) },
+                               bytes: bytes, needsDecision: decision == .deferred,
+                               onIPod: index < matches.count ? matches[index] : nil, file: url)
             }
         }
         if let ipod {
@@ -166,17 +200,22 @@ struct AlbumDetail: View {
                 SongRow(id: track.dbid, number: track.trackNumber > 0 ? track.trackNumber : index + 1, title: track.title,
                         artist: track.artist != ipod.artist && !track.artist.isEmpty ? track.artist : nil,
                         duration: track.duration > 0 ? track.duration : nil,
-                        spec: track.sampleRate > 0 ? "\(track.filetype.replacingOccurrences(of: " audio file", with: "")) · \(String(format: "%g", Double(track.sampleRate) / 1000)) kHz" : nil,
-                        needsDecision: false, onIPod: track)
+                        spec: Self.specText(track), bytes: track.size > 0 ? track.size : nil,
+                        needsDecision: false, onIPod: track, file: nil)
             }
         }
         return []
     }
 
     private var list: some View {
-        VStack(spacing: 0) {
+        let rows = rows
+        // Play counts come from the iPod, so the column appears only when there are any.
+        let showPlays = rows.contains { ($0.onIPod?.playCount ?? 0) > 0 }
+        let showStatus = app.source == .library && app.model.device != nil
+        return VStack(spacing: 0) {
+            SongHeader(showPlays: showPlays)
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                SongRowView(row: row, index: index, showStatus: app.source == .library && app.model.device != nil,
+                SongRowView(row: row, index: index, showStatus: showStatus, showPlays: showPlays,
                             canRemove: app.canModifyIPod) {
                     if let track = row.onIPod { app.requestRemoval([track], title: row.title) }
                 }
@@ -202,31 +241,75 @@ struct AlbumDetail: View {
     static func specText(_ spec: NativeAudioSpec) -> String {
         "\(spec.codec.uppercased())\(spec.bits.map { " \($0)-bit" } ?? "") / \(String(format: "%g", Double(spec.rate) / 1000)) kHz"
     }
+
+    /// Lossy files are described by bitrate, lossless ones by depth and rate.
+    static func specText(_ spec: NativeAudioSpec, bytes: Int64?, duration: Int?) -> String {
+        guard spec.bits == nil, let bytes, let duration, duration > 0 else { return specText(spec) }
+        return "\(spec.codec.uppercased()) · \(Int((Double(bytes) * 8 / Double(duration)).rounded())) kbps"
+    }
+
+    static func specText(_ track: IPodTrack) -> String? {
+        let type = track.filetype.lowercased()
+        let codec = type.contains("lossless") ? "ALAC" : type.contains("aac") ? "AAC" : type.contains("mpeg") ? "MP3"
+            : type.contains("wav") ? "WAV" : type.contains("aiff") ? "AIFF" : track.filetype.replacingOccurrences(of: " audio file", with: "")
+        let lossless = ["ALAC", "WAV", "AIFF"].contains(codec)
+        if !lossless, let rate = track.bitrate, rate > 0 { return "\(codec) · \(rate) kbps" }
+        if track.sampleRate > 0 { return "\(codec) / \(String(format: "%g", Double(track.sampleRate) / 1000)) kHz" }
+        return codec.isEmpty ? nil : codec
+    }
+}
+
+private struct SongHeader: View {
+    let showPlays: Bool
+    @Environment(\.palette) private var palette
+    var body: some View {
+        HStack(spacing: SongColumns.spacing) {
+            Text("#").frame(width: SongColumns.number, alignment: .trailing)
+            Text(L.t("标题", "Title"))
+            Spacer(minLength: 12)
+            Text(L.t("格式", "Format")).frame(width: SongColumns.format, alignment: .leading)
+            Text(L.t("大小", "Size")).frame(width: SongColumns.size, alignment: .trailing)
+            if showPlays { Text(L.t("播放", "Plays")).frame(width: SongColumns.plays, alignment: .trailing) }
+            Text(L.t("时长", "Time")).frame(width: SongColumns.duration, alignment: .trailing)
+            Color.clear.frame(width: SongColumns.status, height: 1)
+        }
+        .font(.system(size: 10.5, weight: .semibold)).tracking(0.4).textCase(.uppercase)
+        .foregroundStyle(palette.ink3)
+        .padding(.horizontal, 12).frame(height: 30)
+        .overlay(alignment: .bottom) { Rectangle().fill(palette.line).frame(height: 0.5) }
+    }
 }
 
 private struct SongRowView: View {
     let row: SongRow
     let index: Int
     let showStatus: Bool
+    let showPlays: Bool
     let canRemove: Bool
     let onRemove: () -> Void
     @Environment(\.palette) private var palette
     @State private var hovering = false
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: SongColumns.spacing) {
             Text("\(row.number)").font(.system(size: 12, weight: .medium)).monospacedDigit()
-                .foregroundStyle(palette.ink3).frame(width: 22, alignment: .trailing)
+                .foregroundStyle(palette.ink3).frame(width: SongColumns.number, alignment: .trailing)
             VStack(alignment: .leading, spacing: 1) {
                 Text(row.title).font(.system(size: 13, weight: .medium)).foregroundStyle(palette.ink).lineLimit(1)
                 if let artist = row.artist { Text(artist).font(.system(size: 11.5)).foregroundStyle(palette.ink2).lineLimit(1) }
             }
             Spacer(minLength: 12)
-            if let spec = row.spec {
-                Text(spec).font(.system(size: 11)).foregroundStyle(row.needsDecision ? palette.amber : palette.ink3).lineLimit(1)
+            Text(row.spec ?? "").font(.system(size: 11)).foregroundStyle(row.needsDecision ? palette.amber : palette.ink3).lineLimit(1)
+                .frame(width: SongColumns.format, alignment: .leading)
+                .help(row.needsDecision ? L.t("超出 iPod 能播放的规格，同步时需要你决定是否转成 16-bit", "Beyond what the iPod plays; syncing asks whether to convert to 16-bit") : "")
+            Text(row.bytes.map(L.fileSize) ?? "").font(.system(size: 12)).monospacedDigit().foregroundStyle(palette.ink2)
+                .frame(width: SongColumns.size, alignment: .trailing)
+            if showPlays {
+                Text(row.onIPod.map { $0.plays > 0 ? "\($0.plays)" : "–" } ?? "").font(.system(size: 12)).monospacedDigit()
+                    .foregroundStyle(palette.ink2).frame(width: SongColumns.plays, alignment: .trailing)
             }
             Text(row.duration.map { L.duration(ms: $0) } ?? "").font(.system(size: 12)).monospacedDigit()
-                .foregroundStyle(palette.ink2).frame(width: 44, alignment: .trailing)
+                .foregroundStyle(palette.ink2).frame(width: SongColumns.duration, alignment: .trailing)
             ZStack {
                 if hovering, row.onIPod != nil, canRemove {
                     Button(action: onRemove) { Image(systemName: "trash").font(.system(size: 12)) }
@@ -240,7 +323,7 @@ private struct SongRowView: View {
                         .help(row.onIPod != nil ? L.t("已在 iPod 上", "On the iPod") : L.t("还没同步", "Not synced yet"))
                 }
             }
-            .frame(width: 18)
+            .frame(width: SongColumns.status)
         }
         .padding(.horizontal, 12).frame(height: row.artist == nil ? 40 : 48)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hovering ? palette.field : .clear))
@@ -248,8 +331,12 @@ private struct SongRowView: View {
             Rectangle().fill(palette.line).frame(height: 0.5).padding(.leading, 48).opacity(hovering ? 0 : 1)
         }
         .contentShape(Rectangle())
+        .help(row.details)
         .onHover { inside in withAnimation(Motion.fade) { hovering = inside } }
         .contextMenu {
+            if let file = row.file {
+                Button(L.t("在访达中显示", "Show in Finder")) { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+            }
             if row.onIPod != nil {
                 Button(L.t("从 iPod 删除", "Remove from iPod"), action: onRemove).disabled(!canRemove)
             }

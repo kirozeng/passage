@@ -102,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         guard !model.importing else {
-            app.show(title: L.t("正在写入 iPod", "Writing to the iPod"), detail: L.t("请等同步结束后再关闭窗口。", "Wait for the sync to finish before closing."))
+            app.show(.warning, title: L.t("正在写入 iPod", "Writing to the iPod"), detail: L.t("请等同步结束后再关闭窗口。", "Wait for the sync to finish before closing."))
             NSSound.beep()
             return false
         }
@@ -111,7 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if model.importing {
-            app.show(title: L.t("正在写入 iPod", "Writing to the iPod"), detail: L.t("请等同步结束后再退出。", "Wait for the sync to finish before quitting."))
+            app.show(.warning, title: L.t("正在写入 iPod", "Writing to the iPod"), detail: L.t("请等同步结束后再退出。", "Wait for the sync to finish before quitting."))
             NSSound.beep()
             return .terminateCancel
         }

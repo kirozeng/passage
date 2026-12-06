@@ -25,6 +25,18 @@ struct BridgeChecks {
             == "https://music.apple.com/cn/album/private-corner%E8%BF%B7%E4%BD%A0%E9%9F%B3%E6%A8%82%E6%9C%83/1443324127")
         precondition(PlaylistSource.identify("分享張學友的專輯《Private Corner迷你音樂會》https://music.apple.com/cn/album/private-corner迷你音樂會/1443324127") == .apple)
         precondition(PlaylistSource.identify("https://music.apple.com/cn/album/private-corner%E8%BF%B7%E4%BD%A0%E9%9F%B3%E6%A8%82%E6%9C%83/1443324127") == .apple)
+        // Download queue: several links in one paste, in order, repeats
+        // dropped, unsupported links counted, names taken from the slug.
+        let pasted = QueuedLink.links(in: """
+            https://music.apple.com/cn/album/abbey-road-remastered/1441164426
+            看看这个 https://music.apple.com/cn/album/21/1440857781 还有 https://example.com/x
+            https://music.apple.com/cn/album/abbey-road-remastered/1441164426
+            https://music.apple.com/cn/song/hello/1544494392
+            """)
+        precondition(pasted.links.map(\.name) == ["Abbey Road Remastered", "21", "Hello"])
+        precondition(pasted.links.map(\.kind) == [.album, .album, .song])
+        precondition(pasted.unrecognized == 1)
+        precondition(QueuedLink.links(in: "not a link").links.isEmpty)
         // wrapper-lite /status: code 0 with no regions is a running service
         // without a signed-in account, not a ready one.
         precondition(WrapperStatus.parse(Data(#"{"code":0,"msg":"SUCCESS","data":{"regions":[]}}"#.utf8)) == .signedOut)

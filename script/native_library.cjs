@@ -111,6 +111,7 @@ try {
                 year: t.year || 0, duration: t.duration || 0, size: t.size || 0, sampleRate: t.sampleRate || 0,
                 bitrate: t.bitrate || 0, filetype: t.filetype || '', mediaType: t.mediaType || 0,
                 hasArtwork: !!t.hasArtwork, timeAdded: t.timeAdded || 0,
+                playCount: t.playCount || 0, timePlayed: t.timePlayed || 0, rating: t.rating || 0,
                 path: (t.ipodPath || '').replaceAll(':', '/').replace(/^\/+/, '')};
       });
       console.log(JSON.stringify({success:true, tracks}));

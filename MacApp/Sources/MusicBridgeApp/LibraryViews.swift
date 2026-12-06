@@ -7,6 +7,9 @@ struct LibraryColumn: View {
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var filterNS
+    @Namespace private var compactNS
+    /// True once the big title has scrolled out of view; brings in the compact bar.
+    @State private var compact = false
 
     private let columns = [GridItem(.adaptive(minimum: 138, maximum: 190), spacing: 26, alignment: .top)]
 
@@ -20,42 +23,105 @@ struct LibraryColumn: View {
                 wall.transition(.opacity)
             }
         }
-        .overlay(alignment: .bottom) {
-            if app.source == .ipod, app.openAlbum == nil, !app.ipodSelection.isEmpty {
-                SelectionBar(app: app).padding(.horizontal, 40).padding(.bottom, 28)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
         .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.openAlbum)
-        .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.ipodSelection.isEmpty)
     }
 
     private var wall: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
-                header
-                if app.source == .ipod {
-                    IPodContent(app: app, columns: columns, open: { open(.ipod($0)) })
-                        .transition(.opacity)
-                } else {
-                    libraryContent.transition(.opacity)
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    header
+                    if app.source == .ipod {
+                        IPodContent(app: app, columns: columns, open: { open(.ipod($0)) })
+                            .transition(.opacity)
+                    } else {
+                        libraryContent.transition(.opacity)
+                    }
+                }
+                .padding(.horizontal, 48)
+                .padding(.top, 92)
+                .padding(.bottom, 130)
+                .background(alignment: .top) {
+                    GeometryReader { geo in
+                        Color.clear.preference(key: WallOffsetKey.self, value: geo.frame(in: .named("wall")).minY)
+                    }
+                }
+                .id(Self.top)
+                .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.filter)
+                .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.source)
+                .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.library.albums.map(\.id))
+            }
+            .coordinateSpace(name: "wall")
+            // Only crossing the threshold re-renders; ordinary scrolling doesn't.
+            .onPreferenceChange(WallOffsetKey.self) { offset in
+                let next = offset < -150
+                if next != compact { withAnimation(Motion.pick(Motion.snappy, reduced: reduceMotion)) { compact = next } }
+            }
+            // Soft dissolve at both edges instead of a hard line.
+            .mask(
+                LinearGradient(stops: [
+                    .init(color: .clear, location: 0), .init(color: .black.opacity(0.35), location: 0.06),
+                    .init(color: .black, location: 0.13), .init(color: .black, location: 0.86),
+                    .init(color: .black.opacity(0.35), location: 0.94), .init(color: .clear, location: 1)
+                ], startPoint: .top, endPoint: .bottom)
+            )
+            .overlay(alignment: .top) {
+                if compact {
+                    compactBar { scrollToTop(proxy) }
+                        .padding(.horizontal, 40).padding(.top, 56)
+                        .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
-            .padding(.horizontal, 48)
-            .padding(.top, 92)
-            .padding(.bottom, 130)
-            .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.filter)
-            .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.source)
-            .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.library.albums.map(\.id))
+            // A new tab, filter or search starts at the top instead of mid-list.
+            .onChange(of: app.source) { _, _ in scrollToTop(proxy, animated: false) }
+            .onChange(of: app.filter) { _, _ in if compact { scrollToTop(proxy) } }
+            .onChange(of: app.ipodQuery) { _, _ in if compact { scrollToTop(proxy, animated: false) } }
+            .background {
+                Button("") { scrollToTop(proxy) }
+                    .keyboardShortcut(.upArrow, modifiers: .command)
+                    .opacity(0).allowsHitTesting(false)
+            }
         }
-        // Soft dissolve at both edges instead of a hard line.
-        .mask(
-            LinearGradient(stops: [
-                .init(color: .clear, location: 0), .init(color: .black.opacity(0.35), location: 0.06),
-                .init(color: .black, location: 0.13), .init(color: .black, location: 0.86),
-                .init(color: .black.opacity(0.35), location: 0.94), .init(color: .clear, location: 1)
-            ], startPoint: .top, endPoint: .bottom)
-        )
+    }
+
+    private static let top = "wall-top"
+
+    private func scrollToTop(_ proxy: ScrollViewProxy, animated: Bool = true) {
+        if animated {
+            withAnimation(Motion.pick(Motion.spring, reduced: reduceMotion)) { proxy.scrollTo(Self.top, anchor: .top) }
+        } else {
+            proxy.scrollTo(Self.top, anchor: .top)
+        }
+    }
+
+    /// The header in miniature, pinned while a long list scrolls.
+    private func compactBar(onTop: @escaping () -> Void) -> some View {
+        HStack(spacing: 14) {
+            HStack(spacing: 16) {
+                compactTab(.library, L.t("曲库", "Library"))
+                if hasIPodLibrary { compactTab(.ipod, "iPod") }
+            }
+            Spacer(minLength: 8)
+            if app.source == .library { filterControl(compactNS) } else { IPodSearchField(app: app, width: 170) }
+            Button(action: onTop) { Image(systemName: "arrow.up").font(.system(size: 11, weight: .semibold)) }
+                .buttonStyle(QuietButtonStyle())
+                .help(L.t("回到顶部 ⌘↑", "Back to top ⌘↑"))
+        }
+        .padding(.leading, 20).padding(.trailing, 8)
+        .frame(height: 46)
+        .glass(23)
+        .shadow(color: .black.opacity(0.2), radius: 18, y: 8)
+    }
+
+    private func compactTab(_ source: LibrarySource, _ title: String) -> some View {
+        Button {
+            withAnimation(Motion.pick(Motion.spring, reduced: reduceMotion)) { app.source = source }
+        } label: {
+            Text(title).font(.system(size: 15, weight: .bold)).tracking(-0.3)
+                .foregroundStyle(app.source == source ? palette.ink : palette.ink3)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder private var libraryContent: some View {
@@ -111,7 +177,7 @@ struct LibraryColumn: View {
                     .contentTransition(.numericText())
             }
             Spacer()
-            if app.source == .library { filterControl.transition(.opacity) } else { IPodSearchField(app: app).transition(.opacity) }
+            if app.source == .library { filterControl(filterNS).transition(.opacity) } else { IPodSearchField(app: app).transition(.opacity) }
         }
     }
 
@@ -128,21 +194,21 @@ struct LibraryColumn: View {
         return [L.albums(app.ipodAlbums.count), L.songs(tracks.count), L.gb(tracks.reduce(Int64(0)) { $0 + $1.size })].joined(separator: " · ")
     }
 
-    private var filterControl: some View {
+    private func filterControl(_ ns: Namespace.ID) -> some View {
         let pendingSongs = app.library.albums.reduce(0) { $0 + max(0, $1.trackCount - $1.onDevice) }
         let onSongs = app.library.albums.reduce(0) { $0 + min($1.onDevice, $1.trackCount) }
         // Counts only mean something once the iPod's track list has been read.
         let known = app.model.deviceScanned && !app.library.readingDevice
         return HStack(spacing: 2) {
-            filterButton(.all, L.t("全部", "All"), nil)
-            filterButton(.pending, L.t("待同步", "To sync"), known ? pendingSongs : nil)
-            filterButton(.onDevice, L.t("已在 iPod", "On iPod"), known ? onSongs : nil)
+            filterButton(.all, L.t("全部", "All"), nil, ns)
+            filterButton(.pending, L.t("待同步", "To sync"), known ? pendingSongs : nil, ns)
+            filterButton(.onDevice, L.t("已在 iPod", "On iPod"), known ? onSongs : nil, ns)
         }
         .padding(3)
         .background(Capsule().fill(palette.field))
     }
 
-    private func filterButton(_ filter: AppState.Filter, _ title: String, _ count: Int?) -> some View {
+    private func filterButton(_ filter: AppState.Filter, _ title: String, _ count: Int?, _ ns: Namespace.ID) -> some View {
         let selected = app.filter == filter
         return Button {
             withAnimation(Motion.pick(Motion.snappy, reduced: reduceMotion)) { app.filter = filter }
@@ -155,7 +221,7 @@ struct LibraryColumn: View {
             .foregroundStyle(selected ? palette.buttonInk : palette.ink2)
             .padding(.horizontal, 11).frame(height: 24)
             .background {
-                if selected { Capsule().fill(palette.button).matchedGeometryEffect(id: "filter", in: filterNS) }
+                if selected { Capsule().fill(palette.button).matchedGeometryEffect(id: "filter", in: ns) }
             }
             .contentShape(Capsule())
         }
@@ -390,8 +456,11 @@ private struct IPodSongRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text(track.artist).font(.system(size: 12)).foregroundStyle(palette.ink2).lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text(L.mb(track.size)).font(.system(size: 11)).foregroundStyle(palette.ink3).monospacedDigit()
+            Text(L.fileSize(track.size)).font(.system(size: 11)).foregroundStyle(palette.ink3).monospacedDigit()
                 .frame(width: 64, alignment: .trailing)
+            Text(track.plays > 0 ? L.t("\(track.plays) 次", "\(track.plays)×") : "").font(.system(size: 11)).foregroundStyle(palette.ink3).monospacedDigit()
+                .frame(width: 48, alignment: .trailing)
+                .help(L.t("在 iPod 上播放的次数", "Plays on the iPod"))
             Text(track.duration > 0 ? L.duration(ms: track.duration) : "").font(.system(size: 12)).monospacedDigit()
                 .foregroundStyle(palette.ink2).frame(width: 44, alignment: .trailing)
         }
@@ -410,6 +479,7 @@ private struct IPodSongRow: View {
 /// Search box shown in place of the filter on the iPod tab.
 struct IPodSearchField: View {
     @ObservedObject var app: AppState
+    var width: CGFloat = 200
     @Environment(\.palette) private var palette
     var body: some View {
         HStack(spacing: 6) {
@@ -421,7 +491,7 @@ struct IPodSearchField: View {
                     .buttonStyle(.plain).foregroundStyle(palette.ink3)
             }
         }
-        .padding(.horizontal, 11).frame(width: 200, height: 30)
+        .padding(.horizontal, 11).frame(width: width, height: 30)
         .background(Capsule().fill(palette.field))
     }
 }
@@ -445,10 +515,7 @@ struct SelectionBar: View {
             .buttonStyle(DestructiveButtonStyle())
             .disabled(!app.canModifyIPod)
         }
-        .padding(.leading, 20).padding(.trailing, 10).frame(height: 54)
-        .glass(27)
-        .shadow(color: .black.opacity(0.25), radius: 24, y: 10)
-        .frame(maxWidth: 520)
+        .floatingPill()
     }
 }
 
@@ -521,4 +588,9 @@ struct FetchingCard: View {
         }
         .onAppear { withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: false)) { shimmer = true } }
     }
+}
+
+private struct WallOffsetKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
