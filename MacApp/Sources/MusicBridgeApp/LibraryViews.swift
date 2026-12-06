@@ -1,14 +1,27 @@
 import AppKit
 import SwiftUI
 
+/// Album wall sizing, shared by the library grid and the iPod rows.
+enum AlbumGrid {
+    static let minimum: CGFloat = 138, maximum: CGFloat = 190, spacing: CGFloat = 26, rowSpacing: CGFloat = 34
+    /// Caption under a cover plus the gap to the next row (estimate for list sizing).
+    static let captionAndSpacing: CGFloat = 80
+    static let columns = [GridItem(.adaptive(minimum: minimum, maximum: maximum), spacing: spacing, alignment: .top)]
+
+    /// What `columns` produces at `width`: as many minimum-width columns as fit, each up to the maximum.
+    static func layout(width: CGFloat) -> (count: Int, size: CGFloat) {
+        let count = max(1, Int((width + spacing) / (minimum + spacing)))
+        return (count, min(maximum, (width - spacing * CGFloat(count - 1)) / CGFloat(count)))
+    }
+}
+
 /// Left column: title, filter and the album wall grouped by artist.
 struct LibraryColumn: View {
     @ObservedObject var app: AppState
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private let columns = [GridItem(.adaptive(minimum: 138, maximum: 190), spacing: 26, alignment: .top)]
-    @StateObject private var wallScroll = ScrollMetrics()
+    @State private var wallScroll = ScrollMetrics()
 
     var body: some View {
         ZStack {
@@ -42,23 +55,18 @@ struct LibraryColumn: View {
                 .padding(.horizontal, 48)
                 .padding(.top, 92)
                 .padding(.bottom, 130)
-                .background(alignment: .top) {
-                    GeometryReader { geo in
-                        Color.clear.preference(key: WallOffsetKey.self, value: geo.frame(in: .named("wall")).minY)
-                    }
-                }
                 .background(ScrollProbe(metrics: wallScroll))
                 .id(Self.top)
                 .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.filter)
                 .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.source)
                 .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.library.albums.map(\.id))
             }
-            .coordinateSpace(name: "wall")
-            // Only crossing the threshold re-renders; ordinary scrolling doesn't.
             // Past the big title, the tabs and filter move up beside the link field.
-            .modifier(ScrolledPast(threshold: 150) { next in
-                if next != app.headerCollapsed { withAnimation(Motion.pick(Motion.snappy, reduced: reduceMotion)) { app.headerCollapsed = next } }
-            })
+            .onAppear {
+                wallScroll.track(past: 150) { next in
+                    if next != app.headerCollapsed { withAnimation(Motion.pick(Motion.snappy, reduced: reduceMotion)) { app.headerCollapsed = next } }
+                }
+            }
             // Soft dissolve at both edges instead of a hard line.
             .mask(
                 LinearGradient(stops: [
@@ -68,7 +76,7 @@ struct LibraryColumn: View {
                 ], startPoint: .top, endPoint: .bottom)
             )
             .overlay(alignment: .trailing) {
-                FastScrollBar(metrics: wallScroll).padding(.top, 64).padding(.bottom, 28).padding(.trailing, 4)
+                FastScrollBar(metrics: wallScroll).padding(.top, Toolbar.height + 10).padding(.bottom, 28).padding(.trailing, 4)
             }
             // A new tab, filter or search starts at the top instead of mid-list.
             .onChange(of: app.source) { _, _ in scrollToTop(proxy, animated: false) }
@@ -171,7 +179,7 @@ struct LibraryColumn: View {
                 Spacer()
                 Text(sectionMeta(albums)).font(.system(size: 12)).foregroundStyle(palette.ink3)
             }
-            LazyVGrid(columns: columns, alignment: .leading, spacing: 34) {
+            LazyVGrid(columns: AlbumGrid.columns, alignment: .leading, spacing: AlbumGrid.rowSpacing) {
                 ForEach(albums) { album in
                     AlbumCard(album: album, state: app.state(of: album),
                               fraction: album.id == app.activeDownloadID ? app.downloadFraction : 1,
@@ -340,12 +348,7 @@ struct IPodContent: View {
         }
     }
 
-    /// Same sizing as the library grid: as many 138-pt columns as fit, each up to 190 pt.
-    private var layout: (count: Int, size: CGFloat) {
-        let spacing: CGFloat = 26
-        let count = max(1, Int((width + spacing) / (138 + spacing)))
-        return (count, min(190, (width - spacing * CGFloat(count - 1)) / CGFloat(count)))
-    }
+    private var layout: (count: Int, size: CGFloat) { AlbumGrid.layout(width: width) }
 
     // One lazy list for albums and songs. A lazy grid followed by a lazy list
     // re-estimates the grid when its last row leaves the screen and throws the
@@ -365,7 +368,7 @@ struct IPodContent: View {
             rows.append(.songsTitle(loose.count))
             // Songs go in blocks about as tall as a row of albums, so the list's
             // estimate for rows not built yet stays close and the scroll bar holds still.
-            let block = max(1, Int(((layout.size + 80) / 38).rounded()))
+            let block = max(1, Int(((layout.size + AlbumGrid.captionAndSpacing) / IPodSongRow.height).rounded()))
             for start in stride(from: 0, to: loose.count, by: block) {
                 rows.append(.songs(Array(loose[start..<min(start + block, loose.count)])))
             }
@@ -391,7 +394,7 @@ struct IPodContent: View {
             sectionTitle(L.t("专辑", "Albums"), L.albums(count))
         case .albums(let list, let first):
             let size = layout.size
-            HStack(alignment: .top, spacing: 26) {
+            HStack(alignment: .top, spacing: AlbumGrid.spacing) {
                 ForEach(list) { album in
                     IPodAlbumCard(album: album, canRemove: app.canModifyIPod,
                                   onOpen: { open(album.id) },
@@ -400,7 +403,7 @@ struct IPodContent: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.top, first ? 20 : 34)
+            .padding(.top, first ? 20 : AlbumGrid.rowSpacing)
         case .songsTitle(let count):
             sectionTitle(L.t("其他歌曲", "Other Songs"), L.songs(count)).padding(.bottom, 12)
         case .songs(let list):
@@ -430,6 +433,7 @@ struct IPodContent: View {
 }
 
 private struct IPodSongRow: View {
+    static let height: CGFloat = 38
     let track: IPodTrack
     let selected: Bool
     let canRemove: Bool
@@ -461,7 +465,7 @@ private struct IPodSongRow: View {
             Text(track.duration > 0 ? L.duration(ms: track.duration) : "").font(.system(size: 12)).monospacedDigit()
                 .foregroundStyle(palette.ink2).frame(width: 44, alignment: .trailing)
         }
-        .padding(.horizontal, 12).frame(height: 38)
+        .padding(.horizontal, 12).frame(height: Self.height)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous)
             .fill(selected ? palette.ink.opacity(palette.dark ? 0.1 : 0.07) : hovering ? palette.field : .clear))
         .contentShape(Rectangle())
@@ -585,26 +589,6 @@ struct FetchingCard: View {
         }
         .onAppear { withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: false)) { shimmer = true } }
     }
-}
-
-/// Reports whether the content has scrolled past a point. Uses the scroll
-/// view's own geometry where available: on current macOS a geometry
-/// preference inside the content is not re-sent while scrolling.
-private struct ScrolledPast: ViewModifier {
-    let threshold: CGFloat
-    let action: (Bool) -> Void
-    func body(content: Content) -> some View {
-        if #available(macOS 15, *) {
-            content.onScrollGeometryChange(for: Bool.self, of: { $0.contentOffset.y > threshold }) { _, past in action(past) }
-        } else {
-            content.onPreferenceChange(WallOffsetKey.self) { offset in action(offset < -threshold) }
-        }
-    }
-}
-
-private struct WallOffsetKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 /// 全部 / 待同步 / 已在 iPod. Each instance animates its own selection.

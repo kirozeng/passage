@@ -2,8 +2,9 @@ import AppKit
 import SwiftUI
 
 /// Where a scroll view is and how much there is to scroll. Read from the
-/// AppKit scroll view behind a SwiftUI `ScrollView`; only the scroll bar
-/// observes it, so the content does not re-render while scrolling.
+/// AppKit scroll view behind a SwiftUI `ScrollView`, on every macOS version.
+/// Owners keep it in `@State` without observing it, so only the scroll bar
+/// re-renders while scrolling; anything else asks for a threshold crossing.
 @MainActor
 final class ScrollMetrics: ObservableObject {
     @Published private(set) var offset: CGFloat = 0
@@ -14,17 +15,27 @@ final class ScrollMetrics: ObservableObject {
 
     fileprivate weak var scrollView: NSScrollView?
     private var idle: DispatchWorkItem?
+    private var threshold = CGFloat.infinity, past = false, onCross: ((Bool) -> Void)?
 
     var scrollable: CGFloat { max(0, content - viewport) }
 
+    /// Calls `action` now and whenever the offset crosses `threshold`.
+    func track(past threshold: CGFloat, _ action: @escaping (Bool) -> Void) {
+        self.threshold = threshold
+        onCross = action
+        past = offset > threshold
+        action(past)
+    }
+
     fileprivate func read() {
         guard let view = scrollView, let document = view.documentView else { return }
-        let next = (view.contentView.bounds.origin.y, document.frame.height, view.contentView.bounds.height)
-        let moved = abs(next.0 - offset) > 0.5
-        if moved { offset = next.0 }
-        if abs(next.1 - content) > 0.5 { content = next.1 }
-        if abs(next.2 - viewport) > 0.5 { viewport = next.2 }
+        let y = view.contentView.bounds.origin.y, height = document.frame.height, visible = view.contentView.bounds.height
+        let moved = abs(y - offset) > 0.5
+        if moved { offset = y }
+        if abs(height - content) > 0.5 { content = height }
+        if abs(visible - viewport) > 0.5 { viewport = visible }
         if moved { poke() }
+        if (offset > threshold) != past { past.toggle(); onCross?(past) }
     }
 
     /// Keeps the bar shown for a moment after the last scroll.

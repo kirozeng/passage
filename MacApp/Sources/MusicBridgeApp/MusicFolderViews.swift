@@ -214,25 +214,25 @@ struct MusicMoveSheet: View {
         switch plan.kind {
         case .move:
             let names = plan.items.map(\.lastPathComponent)
-            note("shippingbox", L.t("\(plan.files) 个文件，共 \(MusicFolder.size(plan.bytes))：“\(names.joined(separator: "”“"))”。软件设置和记录留在原处。",
+            SheetNote("shippingbox", L.t("\(plan.files) 个文件，共 \(MusicFolder.size(plan.bytes))：“\(names.joined(separator: "”“"))”。软件设置和记录留在原处。",
                                     "\(plan.files) files, \(MusicFolder.size(plan.bytes)): “\(names.joined(separator: "”, “"))”. Settings and records stay."))
             if plan.sameVolume {
-                note("bolt", L.t("同一块磁盘，直接挪过去，几秒钟就好。", "Same disk: the folders are simply moved, in seconds."))
+                SheetNote("bolt", L.t("同一块磁盘，直接挪过去，几秒钟就好。", "Same disk: the folders are simply moved, in seconds."))
             } else {
-                note("checkmark.shield", L.t("先全部拷贝到新位置并核对文件数和大小，核对通过才切换。中途停止或出错，原来的文件不受影响。",
+                SheetNote("checkmark.shield", L.t("先全部拷贝到新位置并核对文件数和大小，核对通过才切换。中途停止或出错，原来的文件不受影响。",
                                              "Everything is copied and checked (file count and sizes) before switching. Stopping or an error leaves the originals untouched."))
                 if let free = plan.freeBytes {
-                    note("internaldrive", L.t("目标磁盘可用 \(MusicFolder.size(free))。", "\(MusicFolder.size(free)) free on the destination."))
+                    SheetNote("internaldrive", L.t("目标磁盘可用 \(MusicFolder.size(free))。", "\(MusicFolder.size(free)) free on the destination."))
                 }
             }
         case .adopt:
-            note("music.note.list", L.t("这里已经有 “\(plan.items.map(\.lastPathComponent).joined(separator: "”“"))”，共 \(MusicFolder.size(plan.bytes))。原位置没有音乐，不需要搬。",
+            SheetNote("music.note.list", L.t("这里已经有 “\(plan.items.map(\.lastPathComponent).joined(separator: "”“"))”，共 \(MusicFolder.size(plan.bytes))。原位置没有音乐，不需要搬。",
                                         "Found “\(plan.items.map(\.lastPathComponent).joined(separator: "”, “"))” (\(MusicFolder.size(plan.bytes))). Nothing needs to move."))
         case .switchOnly:
-            note("arrow.down.circle", L.t("原位置还没有音乐，以后下载的歌会直接存到这里。", "There is no music yet; new downloads go here."))
+            SheetNote("arrow.down.circle", L.t("原位置还没有音乐，以后下载的歌会直接存到这里。", "There is no music yet; new downloads go here."))
         }
         if plan.destination.path.hasPrefix("/Volumes/") {
-            note("exclamationmark.triangle", L.t("这块外接盘没连接时不能下载，曲库也会暂时是空的。", "While this drive is disconnected, downloads are paused and the library looks empty."))
+            SheetNote("exclamationmark.triangle", L.t("这块外接盘没连接时不能下载，曲库也会暂时是空的。", "While this drive is disconnected, downloads are paused and the library looks empty."))
         }
     }
 
@@ -243,13 +243,6 @@ struct MusicMoveSheet: View {
                  : L.t("已拷贝 \(MusicFolder.size(value.done)) / \(MusicFolder.size(value.total))", "Copied \(MusicFolder.size(value.done)) of \(MusicFolder.size(value.total))") + (value.name.isEmpty ? "" : " · " + value.name))
                 .font(.system(size: 11)).foregroundStyle(palette.ink2).monospacedDigit()
                 .lineLimit(1).truncationMode(.middle)
-        }
-    }
-
-    private func note(_ icon: String, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: icon).font(.system(size: 12)).foregroundStyle(palette.ink2).frame(width: 18)
-            Text(text).font(.system(size: 12)).foregroundStyle(palette.ink2).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

@@ -105,7 +105,7 @@ final class AppState: ObservableObject {
         // Leave the iPod tab and any iPod album page when the device goes away.
         library.$deviceTracks.sink { [weak self] tracks in
             guard let self else { return }
-            DispatchQueue.main.async { self.upgrade.sync(with: tracks, libraryKeys: self.librarySongKeys) }
+            DispatchQueue.main.async { self.upgrade.sync(with: tracks) }
             guard tracks.isEmpty else { return }
             DispatchQueue.main.async {
                 self.upgradeOpen = false; self.upgradeConfirm = false; self.duplicateConfirm = false
@@ -113,10 +113,13 @@ final class AppState: ObservableObject {
                 if case .ipod? = self.openAlbum { self.openAlbum = nil }
             }
         }.store(in: &bag)
-        // Which iPod copies stand for Mac files depends on the library too.
-        library.$albums.dropFirst().sink { [weak self] _ in
-            DispatchQueue.main.async { guard let self else { return }; self.upgrade.sync(with: self.library.deviceTracks, libraryKeys: self.librarySongKeys) }
-        }.store(in: &bag)
+        // Which iPod copies stand for Mac files depends on the library too;
+        // the album list republishes often, the set of songs rarely.
+        library.$deviceTracks
+            .combineLatest(library.$albums.map { Set($0.flatMap(\.songKeys)) }.removeDuplicates())
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] tracks, keys in self?.upgrade.findDuplicates(in: tracks, libraryKeys: keys) }
+            .store(in: &bag)
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in self?.library.rescan() }.store(in: &bag)
         // A library on a drive that isn't connected looks empty; say why.

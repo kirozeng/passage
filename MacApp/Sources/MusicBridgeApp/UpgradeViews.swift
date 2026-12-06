@@ -6,9 +6,6 @@ import SwiftUI
 extension AppState {
     var upgradeWriting: Bool { if case .writing = upgrade.activity { return true } else { return false } }
 
-    /// Album+song keys of every Mac library song.
-    var librarySongKeys: Set<String> { Set(library.albums.flatMap(\.songKeys)) }
-
     var canMergeDuplicates: Bool {
         canModifyIPod && !upgrade.busy && !model.upgradeDownloading && !upgrade.duplicateGroups.isEmpty
     }
@@ -92,7 +89,7 @@ extension AppState {
             if outcome.added > 0 { placed.append(L.t("新增 \(outcome.added) 首", "\(outcome.added) added")) }
             if outcome.replaced > 0 { placed.append(L.t("替换 \(outcome.replaced) 首较差的版本（旧文件在废纸篓）", "\(outcome.replaced) replaced a worse copy (old files in the Trash)")) }
             if outcome.kept > 0 { placed.append(L.t("\(outcome.kept) 首曲库里已有同等或更好的版本", "\(outcome.kept) already there in equal or better quality")) }
-            if !outcome.placeErrors.isEmpty { placed.append(L.t("\(outcome.placeErrors.count) 首没能放进曲库", "\(outcome.placeErrors.count) couldn't be added")) }
+            if outcome.placeErrors > 0 { placed.append(L.t("\(outcome.placeErrors) 首没能放进曲库", "\(outcome.placeErrors) couldn't be added")) }
             let library = placed.isEmpty ? "" : L.t(" Mac 曲库：", " Mac library: ") + placed.joined(separator: L.t("，", ", ")) + L.t("。", ".")
             self.model.log("iPod 音质升级：替换 \(outcome.upgraded) 首，跳过 \(outcome.skipped.count) 首" + (outcome.error.map { "；出错：\($0)" } ?? "") + library)
             if let error = outcome.error {
@@ -146,10 +143,10 @@ struct UpgradePage: View {
     @State private var segment: Segment = .ready
     /// The segment bar has scrolled under the toolbar: a copy stays pinned on top.
     @State private var pinned = false
-    @StateObject private var scroll = ScrollMetrics()
+    @State private var scroll = ScrollMetrics()
     /// Where the segment bar sits in the scrolled content.
     @State private var barTop: CGFloat = 400
-    private static let pinLine: CGFloat = 54
+    @State private var pinnedHeight: CGFloat = 0
 
     enum Segment: CaseIterable { case ready, review, missing, waiting, duplicates, done }
 
@@ -187,26 +184,20 @@ struct UpgradePage: View {
                 VStack(alignment: .leading, spacing: 0) {
                     header.id("upgrade-top")
                     steps.padding(.top, 26).id("upgrade-steps")
-                    segments.padding(.top, 34)
-                        .background {
-                            GeometryReader { geo in
-                                Color.clear
-                                    .preference(key: UpgradeBarOffsetKey.self, value: geo.frame(in: .named("upgrade")).minY)
-                                    .onAppear { barTop = geo.frame(in: .named("upgrade-content")).minY }
-                                    .onChange(of: geo.frame(in: .named("upgrade-content")).minY) { _, top in barTop = top }
-                            }
-                        }
+                    segmentBar(compact: false).padding(.top, 34)
+                        .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named("upgrade-content")).minY }) { barTop = $0 }
                     list.padding(.top, 10)
                 }
                 .padding(.horizontal, 48).padding(.top, 92).padding(.bottom, 130)
                 .coordinateSpace(name: "upgrade-content")
                 .background(ScrollProbe(metrics: scroll))
             }
-            .coordinateSpace(name: "upgrade")
-            // Only crossing the line re-renders; ordinary scrolling doesn't.
-            .modifier(UpgradeBarTracker(barTop: barTop, line: Self.pinLine) { next in
-                if next != pinned { withAnimation(Motion.pick(Motion.snappy, reduced: reduceMotion)) { pinned = next } }
-            })
+            // Once the segment bar slides under the toolbar, a copy stays pinned on top.
+            .onChange(of: barTop, initial: true) { _, top in
+                scroll.track(past: top - Toolbar.height) { next in
+                    if next != pinned { withAnimation(Motion.pick(Motion.snappy, reduced: reduceMotion)) { pinned = next } }
+                }
+            }
             .mask(
                 LinearGradient(stops: [
                     .init(color: .clear, location: 0), .init(color: .black, location: 0.1),
@@ -214,7 +205,7 @@ struct UpgradePage: View {
                 ], startPoint: .top, endPoint: .bottom)
             )
             .overlay(alignment: .trailing) {
-                FastScrollBar(metrics: scroll).padding(.top, pinned ? 150 : 64).padding(.bottom, 28).padding(.trailing, 4)
+                FastScrollBar(metrics: scroll).padding(.top, Toolbar.height + (pinned ? pinnedHeight : 0) + 10).padding(.bottom, 28).padding(.trailing, 4)
             }
             .overlay(alignment: .top) {
                 if pinned {
@@ -382,13 +373,11 @@ struct UpgradePage: View {
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.ultraThinMaterial)
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(palette.veil))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(palette.line))
-                .shadow(color: .black.opacity(palette.dark ? 0.35 : 0.08), radius: 14, y: 6)
-        )
-        .padding(.horizontal, 34).padding(.top, Self.pinLine)
+        .background(palette.veil, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .glass(14)
+        .shadow(color: .black.opacity(palette.dark ? 0.35 : 0.08), radius: 14, y: 6)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { pinnedHeight = $0 }
+        .padding(.horizontal, 34).padding(.top, Toolbar.height)
     }
 
     private var pinnedStatus: String {
@@ -402,12 +391,10 @@ struct UpgradePage: View {
 
     // MARK: List
 
-    private var segments: some View { segmentBar(compact: false) }
-
     /// `compact`: the pinned copy, without the settings checkboxes.
     private func segmentBar(compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            tabRow(compact: compact)
+            tabRow
             // On a line of their own so the tabs keep their full names in a narrow window.
             if segment == .ready && !compact {
                 HStack(spacing: 18) { upgradeOptions }.padding(.leading, 8)
@@ -422,7 +409,7 @@ struct UpgradePage: View {
             .toggleStyle(.checkbox)
             .help(L.t("写入 iPod 后，把无损文件按新下载的方式放进曲库；曲库里已有同一首时只留音质更好的。iPod 上的歌名、专辑等改成和文件一致，同步时不会重复。",
                       "After writing, the lossless file joins the library like a new download; if the album already has the song, only the better file stays. The iPod entry takes the file's tags so syncing won't add it twice."))
-            Toggle(isOn: Binding(get: { upgrade.fillAlbumInfo || upgrade.organizeIntoLibrary }, set: { upgrade.fillAlbumInfo = $0 })) {
+            Toggle(isOn: Binding(get: { upgrade.fillsAlbumInfo }, set: { upgrade.fillAlbumInfo = $0 })) {
                 Text(L.t("补全专辑信息和封面", "Fill in album info & artwork")).font(.system(size: 12)).foregroundStyle(palette.ink2)
             }
             .toggleStyle(.checkbox)
@@ -430,7 +417,7 @@ struct UpgradePage: View {
             .help(L.t("用 Apple Music 的专辑名、曲序、年份和封面替换空白信息。整理进曲库时总是补全。", "Use Apple Music's album, track number, year and artwork. Always on when adding to the library."))
     }
 
-    private func tabRow(compact: Bool) -> some View {
+    private var tabRow: some View {
         HStack(spacing: 4) {
             ForEach(Segment.allCases, id: \.self) { value in
                 let count = count(value)
@@ -501,25 +488,6 @@ struct UpgradePage: View {
         default: return L.t("这里没有歌。", "Nothing here.")
         }
     }
-}
-
-/// Reports whether the segment bar has scrolled above `line`.
-private struct UpgradeBarTracker: ViewModifier {
-    let barTop: CGFloat
-    let line: CGFloat
-    let action: (Bool) -> Void
-    func body(content: Content) -> some View {
-        if #available(macOS 15, *) {
-            content.onScrollGeometryChange(for: Bool.self, of: { barTop - $0.contentOffset.y < line }) { _, past in action(past) }
-        } else {
-            content.onPreferenceChange(UpgradeBarOffsetKey.self) { offset in action(offset < line) }
-        }
-    }
-}
-
-private struct UpgradeBarOffsetKey: PreferenceKey {
-    static let defaultValue: CGFloat = .greatestFiniteMagnitude
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 private struct UpgradeRow: View {
@@ -648,14 +616,14 @@ struct UpgradeSheet: View {
                 Text(L.t("下载的文件约 \(L.mb(bytes))，写入时会按需转成 16-bit / 44.1 kHz", "About \(L.mb(bytes)) downloaded; converted to 16-bit / 44.1 kHz where needed"))
                     .font(.system(size: 12)).foregroundStyle(palette.ink2).padding(.top, 4)
                 VStack(alignment: .leading, spacing: 10) {
-                    note("arrow.triangle.2.circlepath", L.t("在 iPod 里原地替换文件：播放次数、评分、加入日期和播放列表不变。", "Files are swapped in place: play counts, ratings, date added and playlists stay."))
-                    note("laptopcomputer", L.t("替换前把原文件拷贝到 Mac 的 “iPod Exports” 文件夹。", "The originals are copied to “iPod Exports” on this Mac first."))
-                    note("checkmark.shield", L.t("先备份 iPod 数据库，写完核对曲目数、文件和播放次数。", "The iPod database is backed up first; song count, files and play counts are checked afterwards."))
+                    SheetNote("arrow.triangle.2.circlepath", L.t("在 iPod 里原地替换文件：播放次数、评分、加入日期和播放列表不变。", "Files are swapped in place: play counts, ratings, date added and playlists stay."))
+                    SheetNote("laptopcomputer", L.t("替换前把原文件拷贝到 Mac 的 “iPod Exports” 文件夹。", "The originals are copied to “iPod Exports” on this Mac first."))
+                    SheetNote("checkmark.shield", L.t("先备份 iPod 数据库，写完核对曲目数、文件和播放次数。", "The iPod database is backed up first; song count, files and play counts are checked afterwards."))
                     if app.upgrade.organizeIntoLibrary {
-                        note("music.note.house", L.t("无损文件放进 Mac 曲库（同一首只留音质更好的，旧的进废纸篓）；iPod 上的歌名、专辑、曲序等改成和文件一致。",
+                        SheetNote("music.note.house", L.t("无损文件放进 Mac 曲库（同一首只留音质更好的，旧的进废纸篓）；iPod 上的歌名、专辑、曲序等改成和文件一致。",
                                                      "The lossless files join the Mac library (only the better copy of a song stays; the other goes to the Trash). The iPod entries take the files' tags."))
                     } else if app.upgrade.fillAlbumInfo {
-                        note("square.stack", L.t("同时补全专辑名、曲序、年份和封面。", "Album, track number, year and artwork are filled in too."))
+                        SheetNote("square.stack", L.t("同时补全专辑名、曲序、年份和封面。", "Album, track number, year and artwork are filled in too."))
                     }
                 }
                 .padding(.top, 20)
@@ -685,13 +653,6 @@ struct UpgradeSheet: View {
             }
             .padding(30)
             .frame(width: 420)
-        }
-    }
-
-    private func note(_ icon: String, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: icon).font(.system(size: 12)).foregroundStyle(palette.ink2).frame(width: 18)
-            Text(text).font(.system(size: 12)).foregroundStyle(palette.ink2).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -752,10 +713,10 @@ struct DuplicateSheet: View {
                 Text(L.t("\(app.upgrade.duplicateGroups.count) 首歌各留一份", "One copy of each of \(L.songs(app.upgrade.duplicateGroups.count)) stays"))
                     .font(.system(size: 12)).foregroundStyle(palette.ink2).padding(.top, 4)
                 VStack(alignment: .leading, spacing: 10) {
-                    note("star", L.t("留下音质最好的一份；音质相同时留有封面和专辑信息的。", "The best-sounding copy stays; on a tie, the one with artwork and album info."))
-                    note("arrow.triangle.merge", L.t("移除的那份的播放次数加到保留的那份上，评分取最高，所在的播放列表也换成保留的那份。", "Play counts of removed copies are added to the kept one, the best rating wins, and playlists point to the kept copy."))
-                    note("music.note.house", L.t("和 Mac 曲库对应的那份不会被移除，否则下次同步又会加回来。", "Copies that stand for Mac library songs stay, or the next sync would add them back."))
-                    note("laptopcomputer", L.t("移除前把文件拷贝到 Mac 的 “iPod Exports”，并备份 iPod 数据库。", "Removed files are copied to “iPod Exports” and the iPod database is backed up first."))
+                    SheetNote("star", L.t("留下音质最好的一份；音质相同时留有封面和专辑信息的。", "The best-sounding copy stays; on a tie, the one with artwork and album info."))
+                    SheetNote("arrow.triangle.merge", L.t("移除的那份的播放次数加到保留的那份上，评分取最高，所在的播放列表也换成保留的那份。", "Play counts of removed copies are added to the kept one, the best rating wins, and playlists point to the kept copy."))
+                    SheetNote("music.note.house", L.t("和 Mac 曲库对应的那份不会被移除，否则下次同步又会加回来。", "Copies that stand for Mac library songs stay, or the next sync would add them back."))
+                    SheetNote("laptopcomputer", L.t("移除前把文件拷贝到 Mac 的 “iPod Exports”，并备份 iPod 数据库。", "Removed files are copied to “iPod Exports” and the iPod database is backed up first."))
                 }
                 .padding(.top, 20)
                 HStack(spacing: 10) {
@@ -776,13 +737,6 @@ struct DuplicateSheet: View {
             }
             .padding(30)
             .frame(width: 420)
-        }
-    }
-
-    private func note(_ icon: String, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: icon).font(.system(size: 12)).foregroundStyle(palette.ink2).frame(width: 18)
-            Text(text).font(.system(size: 12)).foregroundStyle(palette.ink2).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

@@ -55,6 +55,38 @@ try {
   if (typeof root !== 'string' || fs.realpathSync(root) !== root) fail('设备路径已变化。');
   const binding = nativeBinding();
   let db;
+  const isID = id => typeof id === 'string' && /^[0-9]{1,20}$/.test(id);
+  const open = (expected, verb) => {
+    db = binding.parse(root);
+    const total = db.getTracks().length;
+    if (total !== expected) fail(`iPod 曲库已变化，请刷新后再${verb}。`);
+    return total;
+  };
+  const lookup = (id, verb) => {
+    const index = db.getTrackByDbId(BigInt(id));
+    if (index === null || index === undefined || index < 0) fail(`有歌曲已不在 iPod 上，请刷新后再${verb}。`);
+    return index;
+  };
+  // Same steps as podkit's own removal: delete the audio file, then drop the
+  // track (libgpod also removes it from every playlist), write, read back.
+  const removeTracks = (ids, before, verb) => {
+    const music = path.join(root, 'iPod_Control/Music') + path.sep;
+    const files = ids.map(id => {
+      const file = db.getTrackFilePath(lookup(id, verb));
+      if (file && !path.resolve(file).startsWith(music)) fail('设备歌曲路径无效。');
+      return file;
+    });
+    let fileErrors = 0;
+    ids.forEach((id, n) => {
+      if (files[n]) { try { fs.unlinkSync(files[n]); } catch (error) { if (error.code !== 'ENOENT') fileErrors++; } }
+      db.removeTrack(lookup(id, verb));
+    });
+    db.write(); db.close(); db = binding.parse(root);
+    const total = db.getTracks().length;
+    const left = new Set(db.getTracks().map(h => String(db.getTrackData(h).dbid)));
+    if (total !== before - ids.length || ids.some(id => left.has(id))) fail(`${verb}后回读不符，请保留连接并检查备份。`);
+    return {removed: ids.length, total, fileErrors};
+  };
   try {
     if (input.action === 'initialize') {
       const models = {video_1:'MA002', video_2:'MA446', classic_1:'MB029', classic_2:'MB565', classic_3:'MC293'};
@@ -116,32 +148,10 @@ try {
       });
       console.log(JSON.stringify({success:true, tracks}));
     } else if (input.action === 'remove') {
-      // Same steps as podkit's own removal: delete the audio file, then drop the
-      // track (libgpod also removes it from every playlist), write, read back.
       const ids = input.dbids;
-      if (!Array.isArray(ids) || ids.length === 0 || ids.length > 20000 || ids.some(id => !/^[0-9]{1,20}$/.test(id))) fail('删除列表无效。');
-      db = binding.parse(root);
-      const before = db.getTracks().length;
-      if (before !== input.expectedTotal) fail('iPod 曲库已变化，请刷新后再删除。');
-      const music = path.join(root, 'iPod_Control/Music') + path.sep;
-      const plan = ids.map(id => {
-        const index = db.getTrackByDbId(BigInt(id));
-        if (index === null || index === undefined || index < 0) fail('有歌曲已不在 iPod 上，请刷新后再删除。');
-        const file = db.getTrackFilePath(index);
-        if (file && !path.resolve(file).startsWith(music)) fail('设备歌曲路径无效。');
-        return {id, file};
-      });
-      const fileErrors = [];
-      for (const item of plan) {
-        const index = db.getTrackByDbId(BigInt(item.id));
-        if (item.file) { try { fs.unlinkSync(item.file); } catch (error) { if (error.code !== 'ENOENT') fileErrors.push(path.basename(item.file)); } }
-        db.removeTrack(index);
-      }
-      db.write(); db.close(); db = binding.parse(root);
-      const after = db.getTracks().length;
-      const left = new Set(db.getTracks().map(h => String(db.getTrackData(h).dbid)));
-      if (after !== before - ids.length || ids.some(id => left.has(id))) fail('删除后回读不符，请保留连接并检查备份。');
-      console.log(JSON.stringify({success:true, removed: ids.length, total: after, fileErrors: fileErrors.length}));
+      if (!Array.isArray(ids) || ids.length === 0 || ids.length > 20000 || !ids.every(isID)) fail('删除列表无效。');
+      const before = open(input.expectedTotal, '删除');
+      console.log(JSON.stringify({success:true, ...removeTracks(ids, before, '删除')}));
     } else if (input.action === 'upgrade') {
       // Same steps as podkit's own upgrade: swap the audio file inside the
       // existing entry, then update the technical fields. Play counts, rating,
@@ -151,17 +161,14 @@ try {
       if (typeof input.folder !== 'string' || fs.realpathSync(input.folder) !== input.folder) fail('升级文件夹无效。');
       const inside = file => typeof file === 'string' && fs.existsSync(file) && fs.realpathSync(file).startsWith(input.folder + path.sep);
       const allowed = ['filetype','bitrate','duration','sampleRate','title','artist','album','albumArtist','trackNumber','discNumber','year','genre','compilation'];
-      db = binding.parse(root);
-      const before = db.getTracks().length;
-      if (before !== input.expectedTotal) fail('iPod 曲库已变化，请刷新后再升级。');
+      const before = open(input.expectedTotal, '升级');
       const music = path.join(root, 'iPod_Control/Music') + path.sep;
       const seen = new Set();
       const plan = items.map(item => {
-        if (!/^[0-9]{1,20}$/.test(item.dbid || '') || seen.has(item.dbid)) fail('升级列表无效。');
+        if (!isID(item.dbid) || seen.has(item.dbid)) fail('升级列表无效。');
         seen.add(item.dbid);
         if (!inside(item.file) || (item.cover && !inside(item.cover))) fail('升级文件不在升级文件夹里。');
-        const index = db.getTrackByDbId(BigInt(item.dbid));
-        if (index === null || index === undefined || index < 0) fail('有歌曲已不在 iPod 上，请刷新后再升级。');
+        const index = lookup(item.dbid, '升级');
         const old = db.getTrackFilePath(index);
         if (!old || !path.resolve(old).startsWith(music)) fail('设备歌曲路径无效。');
         const fields = {};
@@ -171,7 +178,7 @@ try {
         return {...item, fields, plays: data.playCount || 0, rating: data.rating || 0, bytes: fs.statSync(item.file).size};
       });
       for (const item of plan) {
-        const index = db.getTrackByDbId(BigInt(item.dbid));
+        const index = lookup(item.dbid, '升级');
         db.replaceTrackFile(index, item.file);
         db.updateTrack(index, item.fields);
         if (item.cover) db.setTrackThumbnails(index, item.cover);
@@ -194,61 +201,32 @@ try {
       console.log(JSON.stringify({success:true, upgraded: plan.length, total: after}));
     } else if (input.action === 'merge') {
       // Duplicates: the kept entry takes over the play counts, the best rating
-      // and playlist membership of the dropped ones, which are then removed
-      // the same way as a delete.
+      // and playlist membership of the dropped ones, which are then removed.
       const groups = input.groups;
       if (!Array.isArray(groups) || groups.length === 0 || groups.length > 2000) fail('重复列表无效。');
-      const valid = id => typeof id === 'string' && /^[0-9]{1,20}$/.test(id);
       const seen = new Set();
       for (const g of groups) {
-        if (!valid(g.keep) || !Array.isArray(g.drop) || g.drop.length === 0 || g.drop.length > 20 || !g.drop.every(valid)) fail('重复列表无效。');
+        if (!isID(g.keep) || !Array.isArray(g.drop) || g.drop.length === 0 || g.drop.length > 20 || !g.drop.every(isID)) fail('重复列表无效。');
         for (const id of [g.keep, ...g.drop]) { if (seen.has(id)) fail('重复列表无效。'); seen.add(id); }
       }
-      db = binding.parse(root);
-      const before = db.getTracks().length;
-      if (before !== input.expectedTotal) fail('iPod 曲库已变化，请刷新后再清理。');
-      const music = path.join(root, 'iPod_Control/Music') + path.sep;
-      const index = id => {
-        const i = db.getTrackByDbId(BigInt(id));
-        if (i === null || i === undefined || i < 0) fail('有歌曲已不在 iPod 上，请刷新后再清理。');
-        return i;
-      };
-      for (const id of seen) index(id);
-      for (const id of groups.flatMap(g => g.drop)) {
-        const file = db.getTrackFilePath(index(id));
-        if (file && !path.resolve(file).startsWith(music)) fail('设备歌曲路径无效。');
-      }
+      const before = open(input.expectedTotal, '清理');
+      const index = new Map([...seen].map(id => [id, lookup(id, '清理')]));
       const lists = db.getPlaylists().filter(p => !p.isMaster && !p.isSmart && !p.isPodcasts);
-      const expected = [];
+      const plays = new Map();
       for (const g of groups) {
-        const keep = index(g.keep), data = db.getTrackData(keep);
-        let plays = data.playCount || 0, rating = data.rating || 0;
-        for (const id of g.drop) {
-          const d = db.getTrackData(index(id));
-          plays += d.playCount || 0; rating = Math.max(rating, d.rating || 0);
-        }
+        const keep = index.get(g.keep), drops = g.drop.map(id => index.get(id));
+        const all = [keep, ...drops].map(i => db.getTrackData(i));
+        plays.set(g.keep, all.reduce((sum, t) => sum + (t.playCount || 0), 0));
         for (const list of lists) {
-          if (db.playlistContainsTrack(list.id, keep)) continue;
-          if (g.drop.some(id => db.playlistContainsTrack(list.id, index(id)))) db.addTrackToPlaylist(list.id, keep);
+          if (!db.playlistContainsTrack(list.id, keep) && drops.some(i => db.playlistContainsTrack(list.id, i))) db.addTrackToPlaylist(list.id, keep);
         }
-        db.updateTrack(keep, {playCount: plays, rating});
-        expected.push({id: g.keep, plays});
+        db.updateTrack(keep, {playCount: plays.get(g.keep), rating: Math.max(...all.map(t => t.rating || 0))});
       }
-      const fileErrors = [];
-      const dropped = groups.flatMap(g => g.drop);
-      for (const id of dropped) {
-        const i = index(id), file = db.getTrackFilePath(i);
-        if (file) { try { fs.unlinkSync(file); } catch (error) { if (error.code !== 'ENOENT') fileErrors.push(path.basename(file)); } }
-        db.removeTrack(i);
+      const result = removeTracks(groups.flatMap(g => g.drop), before, '清理');
+      for (const [id, count] of plays) {
+        if ((db.getTrackData(lookup(id, '清理')).playCount || 0) !== count) fail('清理后播放次数不符，请保留连接并检查备份。');
       }
-      db.write(); db.close(); db = binding.parse(root);
-      const after = db.getTracks().length;
-      const left = new Set(db.getTracks().map(h => String(db.getTrackData(h).dbid)));
-      if (after !== before - dropped.length || dropped.some(id => left.has(id))) fail('清理后回读不符，请保留连接并检查备份。');
-      for (const e of expected) {
-        if (!left.has(e.id) || (db.getTrackData(index(e.id)).playCount || 0) !== e.plays) fail('清理后播放次数不符，请保留连接并检查备份。');
-      }
-      console.log(JSON.stringify({success:true, removed: dropped.length, total: after, fileErrors: fileErrors.length}));
+      console.log(JSON.stringify({success:true, ...result}));
     } else fail('未知的曲库操作。');
   } finally { if (db) db.close(); }
 } catch (error) {

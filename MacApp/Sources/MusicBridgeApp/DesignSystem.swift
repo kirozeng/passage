@@ -253,6 +253,20 @@ private struct Stripes: Shape {
     }
 }
 
+/// One line of explanation in a confirmation sheet: an icon, then wrapping text.
+struct SheetNote: View {
+    let icon: String
+    let text: String
+    @Environment(\.palette) private var palette
+    init(_ icon: String, _ text: String) { self.icon = icon; self.text = text }
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon).font(.system(size: 12)).foregroundStyle(palette.ink2).frame(width: 18)
+            Text(text).font(.system(size: 12)).foregroundStyle(palette.ink2).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 /// Frosted surface used by sheets, popovers and the link field.
 struct Glass: ViewModifier {
     var radius: CGFloat

@@ -384,7 +384,7 @@ struct RemovalSheet: View {
                     .font(.system(size: 12)).foregroundStyle(palette.ink2).padding(.top, 4)
                 VStack(alignment: .leading, spacing: 10) {
                     if onlyOnIPod == 0 {
-                        note("laptopcomputer", L.t("这些歌在这台 Mac 的曲库里都有，之后可以再同步回去。", "These songs are in the library on this Mac; you can sync them back later."))
+                        SheetNote("laptopcomputer", L.t("这些歌在这台 Mac 的曲库里都有，之后可以再同步回去。", "These songs are in the library on this Mac; you can sync them back later."))
                     } else {
                         HStack(alignment: .top, spacing: 10) {
                             Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(palette.amber).frame(width: 18)
@@ -401,7 +401,7 @@ struct RemovalSheet: View {
                         .toggleStyle(.checkbox)
                         .padding(.leading, 28)
                     }
-                    note("checkmark.shield", L.t("删除前会备份 iPod 数据库，完成后核对曲目数。", "The iPod database is backed up first and the song count is verified."))
+                    SheetNote("checkmark.shield", L.t("删除前会备份 iPod 数据库，完成后核对曲目数。", "The iPod database is backed up first and the song count is verified."))
                 }
                 .padding(.top, 20)
                 HStack(spacing: 10) {
@@ -424,13 +424,6 @@ struct RemovalSheet: View {
             }
             .padding(30)
             .frame(width: 400)
-        }
-    }
-
-    private func note(_ icon: String, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: icon).font(.system(size: 12)).foregroundStyle(palette.ink2).frame(width: 18)
-            Text(text).font(.system(size: 12)).foregroundStyle(palette.ink2).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

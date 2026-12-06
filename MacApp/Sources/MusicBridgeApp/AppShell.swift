@@ -144,6 +144,8 @@ struct AmbientBackground: View {
 // MARK: Toolbar
 
 struct Toolbar: View {
+    /// Height the toolbar covers at the top of the pages; content that stays put sits below it.
+    static let height: CGFloat = 54
     @ObservedObject var app: AppState
     let showsField: Bool
     @Environment(\.palette) private var palette

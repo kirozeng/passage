@@ -181,7 +181,7 @@ final class LibraryStore: ObservableObject {
                 bytes += Int64(values?.fileSize ?? 0)
                 newest = max(newest, values?.contentModificationDate ?? .distantPast)
             }
-            let cover = ["cover.jpg", "cover.png", "Cover.jpg", "folder.jpg"].map { folder.appendingPathComponent($0) }
+            let cover = coverNames.map { folder.appendingPathComponent($0) }
                 .first { fm.fileExists(atPath: $0.path) }
             let title = folder.lastPathComponent
             let artist = folder.deletingLastPathComponent().lastPathComponent
@@ -201,12 +201,17 @@ final class LibraryStore: ObservableObject {
         return name
     }
 
+    /// Album folder images the wall uses as the cover, in order of preference.
+    nonisolated static let coverNames = ["cover.jpg", "cover.png", "Cover.jpg", "folder.jpg"]
+
+    /// Case, width and accents folded, letters and digits only.
+    nonisolated static func fold(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive], locale: nil)
+            .components(separatedBy: CharacterSet.alphanumerics.inverted).joined()
+    }
+
     nonisolated static func key(album: String, song: String) -> String {
-        func clean(_ s: String) -> String {
-            s.folding(options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive], locale: nil)
-                .components(separatedBy: CharacterSet.alphanumerics.inverted).joined()
-        }
-        return clean(album) + "\u{1F}" + clean(song)
+        fold(album) + "\u{1F}" + fold(song)
     }
 
     /// Year from the first track's tags, format from every track: albums and

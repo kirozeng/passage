@@ -129,26 +129,46 @@ struct NativeLibraryService: Sendable {
         return try JSONDecoder().decode(Result.self, from: data).tracks
     }
 
-    /// Deletes tracks from the iPod: the database files are backed up first, then the
-    /// helper removes audio files and entries and reads the database back.
-    /// `expectedTotal` must match the track count the user was looking at.
-    func remove(_ ids: [String], expectedTotal: Int, from device: IPodDevice) throws -> IPodRemovalResult {
-        guard !ids.isEmpty else { throw NativeLibraryFailure(message: "没有选择要删除的歌曲。") }
+    /// Copies the iPod's database folders to `work/<kind>/<stamp>/backup` before a change.
+    private func backupDatabase(on device: IPodDevice, kind: String) throws -> URL {
         let control = device.rootURL.appendingPathComponent("iPod_Control")
-        let backup = root.appendingPathComponent("work/ipod-removals/\(Self.stamp())/backup")
+        let backup = root.appendingPathComponent("work/\(kind)/\(Self.stamp())/backup")
         for folder in ["iTunes", "Artwork"] {
             let files = try snapshot(control.appendingPathComponent(folder))
             try copySnapshot(files, from: control.appendingPathComponent(folder), to: backup.appendingPathComponent(folder))
         }
         guard FileManager.default.fileExists(atPath: backup.appendingPathComponent("iTunes/iTunesDB").path) else { throw NativeImportError.backupFailed }
+        return backup
+    }
+
+    /// Backs up, runs a helper action that removes entries, and reports what is left.
+    private func removing(_ input: [String: Any], device: IPodDevice, timeout: TimeInterval, failure: String) throws -> IPodRemovalResult {
+        let backup = try backupDatabase(on: device, kind: "ipod-removals")
         struct Result: Decodable { let removed: Int; let total: Int }
         do {
-            let data = try invoke(["action":"remove", "mount":device.rootURL.path, "dbids":ids, "expectedTotal":expectedTotal], device: device)
-            let result = try JSONDecoder().decode(Result.self, from: data)
+            let result = try JSONDecoder().decode(Result.self, from: invoke(input, device: device, timeout: timeout))
             return IPodRemovalResult(removed: result.removed, total: result.total, backup: backup)
         } catch {
-            throw NativeLibraryFailure(message: "删除未确认完成：\(error.localizedDescription) 数据库备份：\(backup.path)")
+            throw NativeLibraryFailure(message: "\(failure)：\(error.localizedDescription) 数据库备份：\(backup.path)")
         }
+    }
+
+    /// Deletes tracks from the iPod: the database files are backed up first, then the
+    /// helper removes audio files and entries and reads the database back.
+    /// `expectedTotal` must match the track count the user was looking at.
+    func remove(_ ids: [String], expectedTotal: Int, from device: IPodDevice) throws -> IPodRemovalResult {
+        guard !ids.isEmpty else { throw NativeLibraryFailure(message: "没有选择要删除的歌曲。") }
+        return try removing(["action":"remove", "mount":device.rootURL.path, "dbids":ids, "expectedTotal":expectedTotal],
+                            device: device, timeout: 120, failure: "删除未确认完成")
+    }
+
+    /// Folds duplicate entries into one: the kept entry takes over play counts,
+    /// the best rating and playlist membership, the others are removed.
+    func merge(_ groups: [DuplicateGroup], expectedTotal: Int, on device: IPodDevice) throws -> IPodRemovalResult {
+        guard !groups.isEmpty else { throw NativeLibraryFailure(message: "没有要清理的重复歌曲。") }
+        return try removing(["action":"merge", "mount":device.rootURL.path, "expectedTotal":expectedTotal,
+                             "groups":groups.map { ["keep": $0.keep.dbid, "drop": $0.drop.map(\.dbid)] }],
+                            device: device, timeout: 300, failure: "清理重复未确认完成")
     }
 
     /// Swaps the audio file of existing entries in place. The entry itself is kept,
@@ -156,17 +176,7 @@ struct NativeLibraryService: Sendable {
     /// the database folders are copied first.
     func upgrade(_ items: [UpgradePlanItem], expectedTotal: Int, backup: Bool, on device: IPodDevice) throws -> IPodUpgradeResult {
         guard !items.isEmpty else { throw NativeLibraryFailure(message: "没有要升级的歌曲。") }
-        var saved: URL?
-        if backup {
-            let control = device.rootURL.appendingPathComponent("iPod_Control")
-            let target = root.appendingPathComponent("work/ipod-upgrades/\(Self.stamp())/backup")
-            for folder in ["iTunes", "Artwork"] {
-                let files = try snapshot(control.appendingPathComponent(folder))
-                try copySnapshot(files, from: control.appendingPathComponent(folder), to: target.appendingPathComponent(folder))
-            }
-            guard FileManager.default.fileExists(atPath: target.appendingPathComponent("iTunes/iTunesDB").path) else { throw NativeImportError.backupFailed }
-            saved = target
-        }
+        let saved = backup ? try backupDatabase(on: device, kind: "ipod-upgrades") : nil
         struct Result: Decodable { let upgraded: Int; let total: Int }
         do {
             let data = try invoke(["action":"upgrade", "mount":device.rootURL.path, "expectedTotal":expectedTotal,
@@ -177,30 +187,6 @@ struct NativeLibraryService: Sendable {
         } catch {
             let note = saved.map { " 数据库备份：\($0.path)" } ?? ""
             throw NativeLibraryFailure(message: "升级未确认完成：\(error.localizedDescription)\(note)")
-        }
-    }
-
-    /// Folds duplicate entries into one: the kept entry takes over play counts,
-    /// the best rating and playlist membership, the others are removed.
-    /// The database is backed up first.
-    func merge(_ groups: [DuplicateGroup], expectedTotal: Int, on device: IPodDevice) throws -> IPodRemovalResult {
-        guard !groups.isEmpty else { throw NativeLibraryFailure(message: "没有要清理的重复歌曲。") }
-        let control = device.rootURL.appendingPathComponent("iPod_Control")
-        let backup = root.appendingPathComponent("work/ipod-removals/\(Self.stamp())/backup")
-        for folder in ["iTunes", "Artwork"] {
-            let files = try snapshot(control.appendingPathComponent(folder))
-            try copySnapshot(files, from: control.appendingPathComponent(folder), to: backup.appendingPathComponent(folder))
-        }
-        guard FileManager.default.fileExists(atPath: backup.appendingPathComponent("iTunes/iTunesDB").path) else { throw NativeImportError.backupFailed }
-        struct Result: Decodable { let removed: Int; let total: Int }
-        do {
-            let data = try invoke(["action":"merge", "mount":device.rootURL.path, "expectedTotal":expectedTotal,
-                                   "groups":groups.map { ["keep": $0.keep.dbid, "drop": $0.drop.map(\.dbid)] }],
-                                  device: device, timeout: 300)
-            let result = try JSONDecoder().decode(Result.self, from: data)
-            return IPodRemovalResult(removed: result.removed, total: result.total, backup: backup)
-        } catch {
-            throw NativeLibraryFailure(message: "清理重复未确认完成：\(error.localizedDescription) 数据库备份：\(backup.path)")
         }
     }
 
