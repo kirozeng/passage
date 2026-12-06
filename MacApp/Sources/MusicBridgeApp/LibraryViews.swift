@@ -53,10 +53,9 @@ struct LibraryColumn: View {
             }
             .coordinateSpace(name: "wall")
             // Only crossing the threshold re-renders; ordinary scrolling doesn't.
-            .onPreferenceChange(WallOffsetKey.self) { offset in
-                let next = offset < -150
+            .modifier(ScrolledPast(threshold: 150) { next in
                 if next != compact { withAnimation(Motion.pick(Motion.snappy, reduced: reduceMotion)) { compact = next } }
-            }
+            })
             // Soft dissolve at both edges instead of a hard line.
             .mask(
                 LinearGradient(stops: [
@@ -587,6 +586,21 @@ struct FetchingCard: View {
             Text(L.t("正在获取…", "Fetching…")).font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.ink)
         }
         .onAppear { withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: false)) { shimmer = true } }
+    }
+}
+
+/// Reports whether the content has scrolled past a point. Uses the scroll
+/// view's own geometry where available: on current macOS a geometry
+/// preference inside the content is not re-sent while scrolling.
+private struct ScrolledPast: ViewModifier {
+    let threshold: CGFloat
+    let action: (Bool) -> Void
+    func body(content: Content) -> some View {
+        if #available(macOS 15, *) {
+            content.onScrollGeometryChange(for: Bool.self, of: { $0.contentOffset.y > threshold }) { _, past in action(past) }
+        } else {
+            content.onPreferenceChange(WallOffsetKey.self) { offset in action(offset < -threshold) }
+        }
     }
 }
 
