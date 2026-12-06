@@ -59,6 +59,11 @@ private struct ShellContent: View {
                     .transition(.opacity)
                     .zIndex(11)
             }
+            if app.duplicateConfirm {
+                DuplicateSheet(app: app)
+                    .transition(.opacity)
+                    .zIndex(11)
+            }
             if app.sync.phase == .confirm {
                 SyncSheet(app: app)
                     .transition(.opacity)

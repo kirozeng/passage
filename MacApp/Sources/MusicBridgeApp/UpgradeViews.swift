@@ -6,6 +6,34 @@ import SwiftUI
 extension AppState {
     var upgradeWriting: Bool { if case .writing = upgrade.activity { return true } else { return false } }
 
+    /// Album+song keys of every Mac library song.
+    var librarySongKeys: Set<String> { Set(library.albums.flatMap(\.songKeys)) }
+
+    var canMergeDuplicates: Bool {
+        canModifyIPod && !upgrade.busy && !model.upgradeDownloading && !upgrade.duplicateGroups.isEmpty
+    }
+
+    func confirmDuplicateMerge() {
+        guard let device = model.device, canMergeDuplicates else { return }
+        model.importing = true
+        upgrade.mergeDuplicates(device: device, total: library.deviceTracks.count) { [weak self] result in
+            guard let self else { return }
+            self.model.importing = false
+            withAnimation(Motion.spring) { self.duplicateConfirm = false }
+            self.library.refreshDevice(self.model.device, force: true)
+            switch result {
+            case .success(let done):
+                self.model.log("iPod 清理重复：移除 \(done.removed) 首；数据库备份：\(done.backup.path)")
+                self.show(.success, title: L.t("已清理 \(done.removed) 首重复", "Removed \(L.songs(done.removed)) duplicates"),
+                          detail: L.t("保留的那首接过了播放次数和播放列表，移除的文件已拷贝到 “iPod Exports”。iPod 现在有 \(done.total) 首。",
+                                      "The kept copies took over play counts and playlists; removed files were copied to “iPod Exports”. The iPod now has \(L.songs(done.total))."))
+            case .failure(let error):
+                self.model.log("iPod 清理重复失败：\(error.localizedDescription)")
+                self.show(.warning, title: L.t("清理没有完成", "Couldn't remove the duplicates"), detail: error.localizedDescription)
+            }
+        }
+    }
+
     var canWriteUpgrades: Bool {
         canModifyIPod && !upgrade.busy && !model.upgradeDownloading && !upgrade.toWrite.isEmpty
     }
@@ -45,15 +73,22 @@ extension AppState {
             self.model.importing = false
             withAnimation(Motion.spring) { self.upgradeConfirm = false }
             self.library.refreshDevice(self.model.device, force: true)
+            if outcome.added + outcome.replaced > 0 { self.library.rescan() }
             let skipped = outcome.skipped.isEmpty ? "" : L.t(" \(outcome.skipped.count) 首没换：\(outcome.skipped.prefix(3).joined(separator: "、"))\(outcome.skipped.count > 3 ? " 等" : "")。",
                                                             " \(outcome.skipped.count) kept as they were.")
-            self.model.log("iPod 音质升级：替换 \(outcome.upgraded) 首，跳过 \(outcome.skipped.count) 首" + (outcome.error.map { "；出错：\($0)" } ?? ""))
+            var placed: [String] = []
+            if outcome.added > 0 { placed.append(L.t("新增 \(outcome.added) 首", "\(outcome.added) added")) }
+            if outcome.replaced > 0 { placed.append(L.t("替换 \(outcome.replaced) 首较差的版本（旧文件在废纸篓）", "\(outcome.replaced) replaced a worse copy (old files in the Trash)")) }
+            if outcome.kept > 0 { placed.append(L.t("\(outcome.kept) 首曲库里已有同等或更好的版本", "\(outcome.kept) already there in equal or better quality")) }
+            if !outcome.placeErrors.isEmpty { placed.append(L.t("\(outcome.placeErrors.count) 首没能放进曲库", "\(outcome.placeErrors.count) couldn't be added")) }
+            let library = placed.isEmpty ? "" : L.t(" Mac 曲库：", " Mac library: ") + placed.joined(separator: L.t("，", ", ")) + L.t("。", ".")
+            self.model.log("iPod 音质升级：替换 \(outcome.upgraded) 首，跳过 \(outcome.skipped.count) 首" + (outcome.error.map { "；出错：\($0)" } ?? "") + library)
             if let error = outcome.error {
                 self.show(.warning, title: L.t("升级没有全部完成", "The upgrade didn't finish"),
                           detail: L.t("已替换 \(outcome.upgraded) 首。", "\(L.songs(outcome.upgraded)) were replaced. ") + error)
             } else {
                 self.show(.success, title: L.t("已把 \(outcome.upgraded) 首换成无损", "\(L.songs(outcome.upgraded)) now lossless"),
-                          detail: L.t("原文件已拷贝到 “iPod Exports”，播放次数和播放列表不变。", "The originals were copied to “iPod Exports”; play counts and playlists are unchanged.") + skipped)
+                          detail: L.t("原文件已拷贝到 “iPod Exports”，播放次数和播放列表不变。", "The originals were copied to “iPod Exports”; play counts and playlists are unchanged.") + library + skipped)
             }
         }
     }
@@ -98,7 +133,7 @@ struct UpgradePage: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var segment: Segment = .ready
 
-    enum Segment: CaseIterable { case ready, review, missing, waiting, done }
+    enum Segment: CaseIterable { case ready, review, missing, waiting, duplicates, done }
 
     private var upgrade: UpgradeCoordinator { app.upgrade }
 
@@ -108,8 +143,13 @@ struct UpgradePage: View {
         case .review: return upgrade.review
         case .missing: return upgrade.missing
         case .waiting: return upgrade.waiting
+        case .duplicates: return []
         case .done: return upgrade.done
         }
+    }
+
+    private func count(_ segment: Segment) -> Int {
+        segment == .duplicates ? upgrade.duplicateCount : items(segment).count
     }
 
     private func title(_ segment: Segment) -> String {
@@ -118,6 +158,7 @@ struct UpgradePage: View {
         case .review: return L.t("需确认", "Check")
         case .missing: return L.t("找不到", "Not Found")
         case .waiting: return L.t("未匹配", "Unmatched")
+        case .duplicates: return L.t("重复", "Duplicates")
         case .done: return L.t("已完成", "Done")
         }
     }
@@ -140,7 +181,7 @@ struct UpgradePage: View {
         )
         .onAppear {
             upgrade.scanDownloads()
-            if items(segment).isEmpty, let first = Segment.allCases.first(where: { !items($0).isEmpty }) { segment = first }
+            if count(segment) == 0, let first = Segment.allCases.first(where: { count($0) > 0 }) { segment = first }
         }
         .onExitCommand { if !app.upgradeConfirm { app.openUpgrade(false) } }
     }
@@ -260,7 +301,7 @@ struct UpgradePage: View {
     private var segments: some View {
         HStack(spacing: 4) {
             ForEach(Segment.allCases, id: \.self) { value in
-                let count = items(value).count
+                let count = count(value)
                 if count > 0 || value == .ready {
                     Button {
                         withAnimation(Motion.pick(Motion.snappy, reduced: reduceMotion)) { segment = value }
@@ -280,11 +321,18 @@ struct UpgradePage: View {
             }
             Spacer()
             if segment == .ready {
-                Toggle(isOn: Binding(get: { upgrade.fillAlbumInfo }, set: { upgrade.fillAlbumInfo = $0 })) {
+                Toggle(isOn: Binding(get: { upgrade.organizeIntoLibrary }, set: { upgrade.organizeIntoLibrary = $0 })) {
+                    Text(L.t("也整理进 Mac 曲库", "Also add to the Mac library")).font(.system(size: 12)).foregroundStyle(palette.ink2)
+                }
+                .toggleStyle(.checkbox)
+                .help(L.t("写入 iPod 后，把无损文件按新下载的方式放进曲库；曲库里已有同一首时只留音质更好的。iPod 上的歌名、专辑等改成和文件一致，同步时不会重复。",
+                          "After writing, the lossless file joins the library like a new download; if the album already has the song, only the better file stays. The iPod entry takes the file's tags so syncing won't add it twice."))
+                Toggle(isOn: Binding(get: { upgrade.fillAlbumInfo || upgrade.organizeIntoLibrary }, set: { upgrade.fillAlbumInfo = $0 })) {
                     Text(L.t("补全专辑信息和封面", "Fill in album info & artwork")).font(.system(size: 12)).foregroundStyle(palette.ink2)
                 }
                 .toggleStyle(.checkbox)
-                .help(L.t("用 Apple Music 的专辑名、曲序、年份和封面替换空白信息。", "Use Apple Music's album, track number, year and artwork."))
+                .disabled(upgrade.organizeIntoLibrary)
+                .help(L.t("用 Apple Music 的专辑名、曲序、年份和封面替换空白信息。整理进曲库时总是补全。", "Use Apple Music's album, track number, year and artwork. Always on when adding to the library."))
                 Button(L.t("选推荐", "Recommended")) { withAnimation(Motion.snappy) { upgrade.selectRecommended() } }
                     .buttonStyle(QuietButtonStyle())
                     .help(L.t("低于 256 kbps、匹配可靠且不重复的歌。", "Under 256 kbps, confidently matched, not duplicates."))
@@ -293,12 +341,23 @@ struct UpgradePage: View {
                 Button(L.t("清空", "None")) { withAnimation(Motion.snappy) { upgrade.selection = [] } }
                     .buttonStyle(QuietButtonStyle())
             }
+            if segment == .duplicates {
+                Button(L.t("清理 \(upgrade.duplicateCount) 首重复…", "Remove \(upgrade.duplicateCount) duplicates…")) {
+                    withAnimation(Motion.spring) { app.duplicateConfirm = true }
+                }
+                .buttonStyle(PrimaryButtonStyle(height: 28))
+                .disabled(!app.canMergeDuplicates)
+            }
         }
     }
 
     @ViewBuilder private var list: some View {
         let rows = items(segment)
-        if rows.isEmpty {
+        if segment == .duplicates {
+            LazyVStack(spacing: 0) {
+                ForEach(upgrade.duplicateGroups) { DuplicateRow(group: $0) }
+            }
+        } else if rows.isEmpty {
             Text(emptyText).font(.system(size: 13)).foregroundStyle(palette.ink2)
                 .padding(.top, 50).frame(maxWidth: .infinity)
         } else {
@@ -404,7 +463,7 @@ private struct UpgradeRow: View {
             let diff = Double(ms - item.durationMs) / 1000
             parts.append(abs(diff) < 0.5 ? L.t("时长一致", "same length") : String(format: L.t("时长差 %+.0f 秒", "%+.0fs"), diff))
         }
-        if duplicate { parts.append(L.t("iPod 上已有专辑版本", "album copy already on iPod")) }
+        if duplicate { parts.append(L.t("iPod 上已有更好的一份", "a better copy is already on the iPod")) }
         if let note = item.note { parts.append(note) }
         return parts.joined(separator: " · ")
     }
@@ -453,7 +512,10 @@ struct UpgradeSheet: View {
                     note("arrow.triangle.2.circlepath", L.t("在 iPod 里原地替换文件：播放次数、评分、加入日期和播放列表不变。", "Files are swapped in place: play counts, ratings, date added and playlists stay."))
                     note("laptopcomputer", L.t("替换前把原文件拷贝到 Mac 的 “iPod Exports” 文件夹。", "The originals are copied to “iPod Exports” on this Mac first."))
                     note("checkmark.shield", L.t("先备份 iPod 数据库，写完核对曲目数、文件和播放次数。", "The iPod database is backed up first; song count, files and play counts are checked afterwards."))
-                    if app.upgrade.fillAlbumInfo {
+                    if app.upgrade.organizeIntoLibrary {
+                        note("music.note.house", L.t("无损文件放进 Mac 曲库（同一首只留音质更好的，旧的进废纸篓）；iPod 上的歌名、专辑、曲序等改成和文件一致。",
+                                                     "The lossless files join the Mac library (only the better copy of a song stays; the other goes to the Trash). The iPod entries take the files' tags."))
+                    } else if app.upgrade.fillAlbumInfo {
                         note("square.stack", L.t("同时补全专辑名、曲序、年份和封面。", "Album, track number, year and artwork are filled in too."))
                     }
                 }
@@ -479,6 +541,97 @@ struct UpgradeSheet: View {
                     }
                     .buttonStyle(PrimaryButtonStyle(height: 34))
                     .disabled(writing || !app.canWriteUpgrades)
+                }
+                .padding(.top, 26)
+            }
+            .padding(30)
+            .frame(width: 420)
+        }
+    }
+
+    private func note(_ icon: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon).font(.system(size: 12)).foregroundStyle(palette.ink2).frame(width: 18)
+            Text(text).font(.system(size: 12)).foregroundStyle(palette.ink2).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+// MARK: Duplicates
+
+private struct DuplicateRow: View {
+    let group: DuplicateGroup
+    @Environment(\.palette) private var palette
+
+    private func spec(_ track: IPodTrack) -> String {
+        let format = DuplicateFinder.lossless(track) ? L.t("无损", "Lossless") : (track.bitrate ?? 0) > 0 ? "\(track.bitrate ?? 0)k" : L.t("有损", "Lossy")
+        var parts = [format, track.hasAlbum ? track.album : L.t("无专辑", "No album")]
+        if !track.hasArtwork { parts.append(L.t("无封面", "No artwork")) }
+        if track.plays > 0 { parts.append(L.t("\(track.plays) 次", "\(track.plays)×")) }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(group.keep.title).font(.system(size: 13, weight: .medium)).foregroundStyle(palette.ink).lineLimit(1)
+                Text(group.keep.artist).font(.system(size: 12)).foregroundStyle(palette.ink2).lineLimit(1)
+            }
+            .frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(palette.ink).frame(width: 12)
+                    Text(L.t("保留：", "Keep: ") + spec(group.keep)).font(.system(size: 12)).foregroundStyle(palette.ink).lineLimit(1)
+                }
+                ForEach(group.drop) { track in
+                    HStack(spacing: 6) {
+                        Image(systemName: "minus").font(.system(size: 9, weight: .bold)).foregroundStyle(palette.ink3).frame(width: 12)
+                        Text(L.t("移除：", "Remove: ") + spec(track)).font(.system(size: 12)).foregroundStyle(palette.ink3).lineLimit(1)
+                    }
+                }
+            }
+            .frame(minWidth: 220, maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 9)
+    }
+}
+
+struct DuplicateSheet: View {
+    @ObservedObject var app: AppState
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        let count = app.upgrade.duplicateCount
+        let busy = app.upgrade.activity == .merging
+        ModalCard(onDismiss: { if !busy { app.duplicateConfirm = false } }) {
+            VStack(alignment: .leading, spacing: 0) {
+                Image(systemName: "square.on.square").font(.system(size: 20, weight: .medium)).foregroundStyle(palette.ink)
+                    .frame(width: 44, height: 44).background(Circle().fill(palette.field))
+                Text(L.t("从 iPod 移除 \(count) 首重复的歌？", "Remove \(L.songs(count)) duplicates from the iPod?"))
+                    .font(.system(size: 18, weight: .semibold)).tracking(-0.3).foregroundStyle(palette.ink)
+                    .fixedSize(horizontal: false, vertical: true).padding(.top, 16)
+                Text(L.t("\(app.upgrade.duplicateGroups.count) 首歌各留一份", "One copy of each of \(L.songs(app.upgrade.duplicateGroups.count)) stays"))
+                    .font(.system(size: 12)).foregroundStyle(palette.ink2).padding(.top, 4)
+                VStack(alignment: .leading, spacing: 10) {
+                    note("star", L.t("留下音质最好的一份；音质相同时留有封面和专辑信息的。", "The best-sounding copy stays; on a tie, the one with artwork and album info."))
+                    note("arrow.triangle.merge", L.t("移除的那份的播放次数加到保留的那份上，评分取最高，所在的播放列表也换成保留的那份。", "Play counts of removed copies are added to the kept one, the best rating wins, and playlists point to the kept copy."))
+                    note("music.note.house", L.t("和 Mac 曲库对应的那份不会被移除，否则下次同步又会加回来。", "Copies that stand for Mac library songs stay, or the next sync would add them back."))
+                    note("laptopcomputer", L.t("移除前把文件拷贝到 Mac 的 “iPod Exports”，并备份 iPod 数据库。", "Removed files are copied to “iPod Exports” and the iPod database is backed up first."))
+                }
+                .padding(.top, 20)
+                HStack(spacing: 10) {
+                    Spacer()
+                    Button(L.t("取消", "Cancel")) { app.duplicateConfirm = false }
+                        .buttonStyle(QuietButtonStyle()).keyboardShortcut(.cancelAction)
+                        .disabled(busy)
+                    Button { app.confirmDuplicateMerge() } label: {
+                        HStack(spacing: 8) {
+                            if busy { ProgressView().controlSize(.small) }
+                            Text(busy ? L.t("正在清理", "Removing") : L.t("移除重复", "Remove"))
+                        }
+                    }
+                    .buttonStyle(PrimaryButtonStyle(height: 34))
+                    .disabled(busy || !app.canMergeDuplicates)
                 }
                 .padding(.top, 26)
             }

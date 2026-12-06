@@ -28,6 +28,8 @@ final class AppState: ObservableObject {
     /// The lossless-upgrade page is showing in place of the iPod wall.
     @Published var upgradeOpen = false
     @Published var upgradeConfirm = false
+    /// The duplicate cleanup confirmation is showing.
+    @Published var duplicateConfirm = false
     /// Moving the music folder: the plan awaiting confirmation, then the progress.
     @Published var musicMove: MusicMovePlan?
     @Published var musicMoving: MusicMoveProgress?
@@ -103,13 +105,17 @@ final class AppState: ObservableObject {
         // Leave the iPod tab and any iPod album page when the device goes away.
         library.$deviceTracks.sink { [weak self] tracks in
             guard let self else { return }
-            DispatchQueue.main.async { self.upgrade.sync(with: tracks) }
+            DispatchQueue.main.async { self.upgrade.sync(with: tracks, libraryKeys: self.librarySongKeys) }
             guard tracks.isEmpty else { return }
             DispatchQueue.main.async {
-                self.upgradeOpen = false; self.upgradeConfirm = false
+                self.upgradeOpen = false; self.upgradeConfirm = false; self.duplicateConfirm = false
                 if self.source == .ipod { self.source = .library }
                 if case .ipod? = self.openAlbum { self.openAlbum = nil }
             }
+        }.store(in: &bag)
+        // Which iPod copies stand for Mac files depends on the library too.
+        library.$albums.dropFirst().sink { [weak self] _ in
+            DispatchQueue.main.async { guard let self else { return }; self.upgrade.sync(with: self.library.deviceTracks, libraryKeys: self.librarySongKeys) }
         }.store(in: &bag)
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in self?.library.rescan() }.store(in: &bag)

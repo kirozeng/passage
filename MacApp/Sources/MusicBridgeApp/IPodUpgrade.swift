@@ -73,17 +73,24 @@ private struct UpgradeFile: Codable { var schema = 1; var items: [UpgradeItem] }
 /// so play counts, ratings, date added and playlists stay.
 @MainActor
 final class UpgradeCoordinator: ObservableObject {
-    enum Activity: Equatable { case idle, matching(Int, Int), writing(Int, Int, String) }
+    enum Activity: Equatable { case idle, matching(Int, Int), writing(Int, Int, String), merging }
 
     @Published private(set) var items: [UpgradeItem] = []
     @Published private(set) var downloaded: Set<String> = []
-    /// Loose lossy songs whose title and artist also exist in an album on the
-    /// iPod: probably duplicates, so they are flagged and never preselected.
+    /// Songs on the iPod more than once, with the copy to keep.
+    @Published private(set) var duplicateGroups: [DuplicateGroup] = []
+    /// Entries that a duplicate cleanup would remove: never preselected for upgrading.
     @Published private(set) var duplicates: Set<String> = []
     @Published private(set) var activity: Activity = .idle
     @Published var selection: Set<String> = []
     @Published var fillAlbumInfo = UserDefaults.standard.object(forKey: "upgrade.fillAlbumInfo") as? Bool ?? true {
         didSet { UserDefaults.standard.set(fillAlbumInfo, forKey: "upgrade.fillAlbumInfo") }
+    }
+    /// After writing, the lossless download also goes into the Mac library
+    /// like a new download; the iPod entry then takes the file's own tags so
+    /// the regular sync sees the two as the same song.
+    @Published var organizeIntoLibrary = UserDefaults.standard.object(forKey: "upgrade.organizeIntoLibrary") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(organizeIntoLibrary, forKey: "upgrade.organizeIntoLibrary") }
     }
 
     let root: URL
@@ -131,7 +138,7 @@ final class UpgradeCoordinator: ObservableObject {
 
     /// Keeps the list in step with the iPod: new lossy songs appear, upgraded
     /// ones move to "done", deleted ones disappear.
-    func sync(with tracks: [IPodTrack]) {
+    func sync(with tracks: [IPodTrack], libraryKeys: Set<String>) {
         guard !tracks.isEmpty, !busy else { return }
         let byID = Dictionary(tracks.map { ($0.dbid, $0) }, uniquingKeysWith: { a, _ in a })
         var next: [UpgradeItem] = []
@@ -153,15 +160,10 @@ final class UpgradeCoordinator: ObservableObject {
         next += fresh
         next.sort { $0.plays != $1.plays ? $0.plays > $1.plays : $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         if next != items { items = next; save() }
-        let key = { (t: IPodTrack) in Self.fold(t.title) + "|" + Self.fold(t.artist) }
-        let albumKeys = Set(tracks.filter { $0.hasAlbum && !Self.isLossy($0) }.map(key))
-        let dupes = Set(tracks.filter { !$0.hasAlbum && Self.isLossy($0) && albumKeys.contains(key($0)) }.map(\.dbid))
-        if dupes != duplicates { duplicates = dupes }
-    }
-
-    private nonisolated static func fold(_ text: String) -> String {
-        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
-            .unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(String.init).joined()
+        let groups = DuplicateFinder.groups(tracks, libraryKeys: libraryKeys)
+        if groups != duplicateGroups { duplicateGroups = groups }
+        let dupes = Set(groups.flatMap { $0.drop.map(\.dbid) })
+        if dupes != duplicates { duplicates = dupes; selection.subtract(dupes) }
     }
 
     func isDuplicate(_ item: UpgradeItem) -> Bool { duplicates.contains(item.dbid) }
@@ -255,7 +257,11 @@ final class UpgradeCoordinator: ObservableObject {
 
     // MARK: Writing
 
-    struct WriteOutcome { var upgraded = 0; var skipped: [String] = []; var error: String?; var exports: Int = 0 }
+    struct WriteOutcome {
+        var upgraded = 0; var skipped: [String] = []; var error: String?; var exports: Int = 0
+        /// Mac library: added, replaced a worse copy, or already had an equal or better one.
+        var added = 0; var replaced = 0; var kept = 0; var placeErrors: [String] = []
+    }
 
     /// Prepares each downloaded song for the iPod and swaps it in, 20 at a time.
     /// The iPod database is backed up first and every original is copied to the
@@ -265,7 +271,7 @@ final class UpgradeCoordinator: ObservableObject {
         guard !busy else { return }
         let plan = items.filter { ids.contains($0.dbid) && $0.usable && downloaded.contains($0.dbid) }
         guard !plan.isEmpty else { return }
-        let root = root, fill = fillAlbumInfo
+        let root = root, organize = organizeIntoLibrary, fill = fillAlbumInfo || organize
         let byID = Dictionary(tracks.map { ($0.dbid, $0) }, uniquingKeysWith: { a, _ in a })
         var total = tracks.count
         activity = .writing(0, plan.count, "")
@@ -277,7 +283,7 @@ final class UpgradeCoordinator: ObservableObject {
                 let batch = Array(plan[start..<min(start + 20, plan.count)])
                 self?.activity = .writing(start, plan.count, L.t("正在准备文件", "Preparing files"))
                 let prepared = await Task.detached(priority: .userInitiated) {
-                    batch.map { item in Result { try UpgradePreparer.prepare(item, root: root, profile: profile, fill: fill) } }
+                    batch.map { item in Result { try UpgradePreparer.prepare(item, root: root, profile: profile, fill: fill, organize: organize) } }
                 }.value
                 var ready: [UpgradePlanItem] = []
                 for (item, result) in zip(batch, prepared) {
@@ -310,13 +316,31 @@ final class UpgradeCoordinator: ObservableObject {
                     for entry in ready {
                         self.update(entry.dbid) { $0.upgraded = true; $0.note = nil }
                         self.selection.remove(entry.dbid)
-                        // The song now lives on the iPod and the original is in "iPod Exports";
-                        // the download would otherwise sit unseen in "iPod Upgrades".
-                        if entry.staged { try? FileManager.default.removeItem(at: entry.file) }
-                        if let cover = entry.cover { try? FileManager.default.removeItem(at: cover) }
-                        if let download = UpgradePaths.download(root: root, dbid: entry.dbid) { try? FileManager.default.removeItem(at: download) }
                     }
                     self.save()
+                    self.activity = .writing(start + ready.count, plan.count, organize ? L.t("正在整理进 Mac 曲库", "Adding to the Mac library") : "")
+                    // The song now lives on the iPod and the original is in "iPod Exports";
+                    // the download either joins the Mac library or is removed.
+                    let placed = await Task.detached(priority: .userInitiated) { () -> [(String, Result<LibraryPlacer.Outcome, Error>?)] in
+                        ready.map { entry in
+                            if entry.staged { try? FileManager.default.removeItem(at: entry.file) }
+                            if let cover = entry.cover { try? FileManager.default.removeItem(at: cover) }
+                            if organize, let tags = entry.tags, tags.complete {
+                                return (entry.title, Result { try LibraryPlacer.place(entry.source, tags: tags, root: root) })
+                            }
+                            try? FileManager.default.removeItem(at: entry.source)
+                            return (entry.title, nil)
+                        }
+                    }.value
+                    for (title, result) in placed {
+                        switch result {
+                        case .success(.added)?: outcome.added += 1
+                        case .success(.replaced)?: outcome.replaced += 1
+                        case .success(.kept)?: outcome.kept += 1
+                        case .failure?: outcome.placeErrors.append(title)
+                        case nil: break
+                        }
+                    }
                 case .failure(let error):
                     outcome.error = error.localizedDescription
                     Task.detached { IPodFlush.flush(device) }
@@ -333,11 +357,49 @@ final class UpgradeCoordinator: ObservableObject {
             onFinish(outcome)
         }
     }
+
+    // MARK: Duplicates
+
+    var duplicateCount: Int { duplicateGroups.reduce(0) { $0 + $1.drop.count } }
+
+    /// Removes the extra copies of every duplicate group. The kept entry takes
+    /// over play counts, the best rating and playlists; the removed files are
+    /// copied to the Mac first and the iPod database is backed up.
+    func mergeDuplicates(device: IPodDevice, total: Int, onFinish: @escaping (Result<IPodRemovalResult, Error>) -> Void) {
+        let groups = duplicateGroups
+        guard !busy, !groups.isEmpty else { return }
+        let root = root
+        activity = .merging
+        task = Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) { () -> Result<IPodRemovalResult, Error> in
+                do {
+                    _ = try IPodExport.copy(groups.flatMap(\.drop), from: device, root: root)
+                    return .success(try NativeLibraryService(root: root).merge(groups, expectedTotal: total, on: device))
+                } catch { return .failure(error) }
+            }.value
+            Task.detached { IPodFlush.flush(device) }
+            guard let self else { return }
+            if case .success = result {
+                let gone = Set(groups.flatMap { $0.drop.map(\.dbid) })
+                self.items.removeAll { gone.contains($0.dbid) }
+                self.selection.subtract(gone)
+                self.duplicateGroups = []; self.duplicates = []
+                self.save()
+            }
+            self.activity = .idle
+            onFinish(result)
+        }
+    }
 }
 
 /// What the helper needs to swap one song.
 struct UpgradePlanItem: @unchecked Sendable {
     let dbid: String
+    let title: String
+    /// The download as it came from Apple Music.
+    let source: URL
+    /// The download's own tags, when they were read.
+    let tags: SongTags?
     let file: URL
     /// The file is a 16-bit copy made for the iPod and can be deleted afterwards.
     let staged: Bool
@@ -357,7 +419,7 @@ enum UpgradePreparer {
 
     /// Picks or makes the file the iPod can play (ALAC 16-bit at a supported
     /// rate) and gathers the fields to write.
-    nonisolated static func prepare(_ item: UpgradeItem, root: URL, profile: IPodProfile, fill: Bool) throws -> UpgradePlanItem {
+    nonisolated static func prepare(_ item: UpgradeItem, root: URL, profile: IPodProfile, fill: Bool, organize: Bool = false) throws -> UpgradePlanItem {
         guard let source = UpgradePaths.download(root: root, dbid: item.dbid), let hit = item.hit else {
             throw Failure(message: L.t("找不到下载的文件", "The downloaded file is missing"))
         }
@@ -398,12 +460,29 @@ enum UpgradePreparer {
             "sampleRate": Int(audio.processingFormat.sampleRate)
         ]
         var cover: URL?
+        var tags = fill ? try? SongTags.read(source) : nil
+        // When the library keeps its own copy, the iPod entry must match that file.
+        if organize, let found = tags, found.complete, let kept = LibraryPlacer.keptCopy(instead: source, tags: found, root: root),
+           let library = try? SongTags.read(kept), library.complete {
+            tags = library
+        }
+        if organize, let tags, tags.complete {
+            // Exactly the file's tags, empty ones included, so the sync matches
+            // the entry to the library copy instead of adding it twice.
+            fields.merge(tags.ipodFields) { _, new in new }
+        } else if fill {
+            func pick(_ tag: String?, _ catalog: String?) -> String? { [tag, catalog].compactMap { $0?.trimmed }.first { !$0.isEmpty } }
+            func pick(_ tag: Int?, _ catalog: Int?) -> Int? { [tag, catalog].compactMap { $0 }.first { $0 > 0 } }
+            if let album = pick(tags?.album, hit.album) {
+                fields["album"] = album
+                fields["albumArtist"] = pick(tags?.albumArtist, hit.artist) ?? ""
+            }
+            if let number = pick(tags?.track, hit.trackNumber) { fields["trackNumber"] = number }
+            if let disc = pick(tags?.disc, hit.discNumber) { fields["discNumber"] = disc }
+            if let year = pick(tags?.year, hit.year) { fields["year"] = year }
+            if let genre = pick(tags?.genre, hit.genre) { fields["genre"] = genre }
+        }
         if fill {
-            if let album = hit.album, !album.isEmpty { fields["album"] = album; fields["albumArtist"] = hit.artist }
-            if let number = hit.trackNumber { fields["trackNumber"] = number }
-            if let disc = hit.discNumber { fields["discNumber"] = disc }
-            if let year = hit.year { fields["year"] = year }
-            if let genre = hit.genre { fields["genre"] = genre }
             let art = UpgradePaths.staging(root: root).appendingPathComponent("\(item.dbid).jpg")
             try? FileManager.default.removeItem(at: art)
             if (try? NativeAudioTools.run("ffmpeg", ["-v", "error", "-y", "-i", source.path, "-map", "0:v:0", "-frames:v", "1",
@@ -412,7 +491,7 @@ enum UpgradePreparer {
                 cover = art
             }
         }
-        return UpgradePlanItem(dbid: item.dbid, file: file, staged: staged, cover: cover, fields: fields)
+        return UpgradePlanItem(dbid: item.dbid, title: item.title, source: source, tags: tags, file: file, staged: staged, cover: cover, fields: fields)
     }
 }
 

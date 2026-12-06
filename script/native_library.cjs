@@ -150,7 +150,7 @@ try {
       if (!Array.isArray(items) || items.length === 0 || items.length > 200) fail('升级列表无效。');
       if (typeof input.folder !== 'string' || fs.realpathSync(input.folder) !== input.folder) fail('升级文件夹无效。');
       const inside = file => typeof file === 'string' && fs.existsSync(file) && fs.realpathSync(file).startsWith(input.folder + path.sep);
-      const allowed = ['filetype','bitrate','duration','sampleRate','album','albumArtist','trackNumber','discNumber','year','genre'];
+      const allowed = ['filetype','bitrate','duration','sampleRate','title','artist','album','albumArtist','trackNumber','discNumber','year','genre','compilation'];
       db = binding.parse(root);
       const before = db.getTracks().length;
       if (before !== input.expectedTotal) fail('iPod 曲库已变化，请刷新后再升级。');
@@ -187,8 +187,68 @@ try {
         if (!file || !fs.existsSync(file) || fs.statSync(file).size !== item.bytes) fail('升级后的文件大小不符，请保留连接并检查备份。');
         if ((data.playCount || 0) !== item.plays || (data.rating || 0) !== item.rating) fail('升级后播放记录不符，请保留连接并检查备份。');
         if (data.filetype !== 'Apple Lossless audio file') fail('升级后的格式信息不符，请保留连接并检查备份。');
+        for (const key of ['title','artist','album','albumArtist','genre','trackNumber','discNumber','year']) {
+          if (item.fields[key] !== undefined && String(data[key] || '') !== String(item.fields[key] || '')) fail('升级后的歌曲信息不符，请保留连接并检查备份。');
+        }
       }
       console.log(JSON.stringify({success:true, upgraded: plan.length, total: after}));
+    } else if (input.action === 'merge') {
+      // Duplicates: the kept entry takes over the play counts, the best rating
+      // and playlist membership of the dropped ones, which are then removed
+      // the same way as a delete.
+      const groups = input.groups;
+      if (!Array.isArray(groups) || groups.length === 0 || groups.length > 2000) fail('重复列表无效。');
+      const valid = id => typeof id === 'string' && /^[0-9]{1,20}$/.test(id);
+      const seen = new Set();
+      for (const g of groups) {
+        if (!valid(g.keep) || !Array.isArray(g.drop) || g.drop.length === 0 || g.drop.length > 20 || !g.drop.every(valid)) fail('重复列表无效。');
+        for (const id of [g.keep, ...g.drop]) { if (seen.has(id)) fail('重复列表无效。'); seen.add(id); }
+      }
+      db = binding.parse(root);
+      const before = db.getTracks().length;
+      if (before !== input.expectedTotal) fail('iPod 曲库已变化，请刷新后再清理。');
+      const music = path.join(root, 'iPod_Control/Music') + path.sep;
+      const index = id => {
+        const i = db.getTrackByDbId(BigInt(id));
+        if (i === null || i === undefined || i < 0) fail('有歌曲已不在 iPod 上，请刷新后再清理。');
+        return i;
+      };
+      for (const id of seen) index(id);
+      for (const id of groups.flatMap(g => g.drop)) {
+        const file = db.getTrackFilePath(index(id));
+        if (file && !path.resolve(file).startsWith(music)) fail('设备歌曲路径无效。');
+      }
+      const lists = db.getPlaylists().filter(p => !p.isMaster && !p.isSmart && !p.isPodcasts);
+      const expected = [];
+      for (const g of groups) {
+        const keep = index(g.keep), data = db.getTrackData(keep);
+        let plays = data.playCount || 0, rating = data.rating || 0;
+        for (const id of g.drop) {
+          const d = db.getTrackData(index(id));
+          plays += d.playCount || 0; rating = Math.max(rating, d.rating || 0);
+        }
+        for (const list of lists) {
+          if (db.playlistContainsTrack(list.id, keep)) continue;
+          if (g.drop.some(id => db.playlistContainsTrack(list.id, index(id)))) db.addTrackToPlaylist(list.id, keep);
+        }
+        db.updateTrack(keep, {playCount: plays, rating});
+        expected.push({id: g.keep, plays});
+      }
+      const fileErrors = [];
+      const dropped = groups.flatMap(g => g.drop);
+      for (const id of dropped) {
+        const i = index(id), file = db.getTrackFilePath(i);
+        if (file) { try { fs.unlinkSync(file); } catch (error) { if (error.code !== 'ENOENT') fileErrors.push(path.basename(file)); } }
+        db.removeTrack(i);
+      }
+      db.write(); db.close(); db = binding.parse(root);
+      const after = db.getTracks().length;
+      const left = new Set(db.getTracks().map(h => String(db.getTrackData(h).dbid)));
+      if (after !== before - dropped.length || dropped.some(id => left.has(id))) fail('清理后回读不符，请保留连接并检查备份。');
+      for (const e of expected) {
+        if (!left.has(e.id) || (db.getTrackData(index(e.id)).playCount || 0) !== e.plays) fail('清理后播放次数不符，请保留连接并检查备份。');
+      }
+      console.log(JSON.stringify({success:true, removed: dropped.length, total: after, fileErrors: fileErrors.length}));
     } else fail('未知的曲库操作。');
   } finally { if (db) db.close(); }
 } catch (error) {
