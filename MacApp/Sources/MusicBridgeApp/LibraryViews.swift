@@ -6,10 +6,6 @@ struct LibraryColumn: View {
     @ObservedObject var app: AppState
     @Environment(\.palette) private var palette
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var filterNS
-    @Namespace private var compactNS
-    /// True once the big title has scrolled out of view; brings in the compact bar.
-    @State private var compact = false
 
     private let columns = [GridItem(.adaptive(minimum: 138, maximum: 190), spacing: 26, alignment: .top)]
 
@@ -53,8 +49,9 @@ struct LibraryColumn: View {
             }
             .coordinateSpace(name: "wall")
             // Only crossing the threshold re-renders; ordinary scrolling doesn't.
+            // Past the big title, the tabs and filter move up beside the link field.
             .modifier(ScrolledPast(threshold: 150) { next in
-                if next != compact { withAnimation(Motion.pick(Motion.snappy, reduced: reduceMotion)) { compact = next } }
+                if next != app.headerCollapsed { withAnimation(Motion.pick(Motion.snappy, reduced: reduceMotion)) { app.headerCollapsed = next } }
             })
             // Soft dissolve at both edges instead of a hard line.
             .mask(
@@ -64,17 +61,12 @@ struct LibraryColumn: View {
                     .init(color: .black.opacity(0.35), location: 0.94), .init(color: .clear, location: 1)
                 ], startPoint: .top, endPoint: .bottom)
             )
-            .overlay(alignment: .top) {
-                if compact {
-                    compactBar { scrollToTop(proxy) }
-                        .padding(.horizontal, 40).padding(.top, 56)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                }
-            }
             // A new tab, filter or search starts at the top instead of mid-list.
             .onChange(of: app.source) { _, _ in scrollToTop(proxy, animated: false) }
-            .onChange(of: app.filter) { _, _ in if compact { scrollToTop(proxy) } }
-            .onChange(of: app.ipodQuery) { _, _ in if compact { scrollToTop(proxy, animated: false) } }
+            .onChange(of: app.filter) { _, _ in if app.headerCollapsed { scrollToTop(proxy) } }
+            .onChange(of: app.ipodQuery) { _, _ in if app.headerCollapsed { scrollToTop(proxy, animated: false) } }
+            .onChange(of: app.scrollTopRequest) { _, _ in scrollToTop(proxy) }
+            .onDisappear { app.headerCollapsed = false }
             .background {
                 Button("") { scrollToTop(proxy) }
                     .keyboardShortcut(.upArrow, modifiers: .command)
@@ -91,36 +83,6 @@ struct LibraryColumn: View {
         } else {
             proxy.scrollTo(Self.top, anchor: .top)
         }
-    }
-
-    /// The header in miniature, pinned while a long list scrolls.
-    private func compactBar(onTop: @escaping () -> Void) -> some View {
-        HStack(spacing: 14) {
-            HStack(spacing: 16) {
-                compactTab(.library, L.t("曲库", "Library"))
-                if hasIPodLibrary { compactTab(.ipod, "iPod") }
-            }
-            Spacer(minLength: 8)
-            if app.source == .library { filterControl(compactNS) } else { IPodSearchField(app: app, width: 170) }
-            Button(action: onTop) { Image(systemName: "arrow.up").font(.system(size: 11, weight: .semibold)) }
-                .buttonStyle(QuietButtonStyle())
-                .help(L.t("回到顶部 ⌘↑", "Back to top ⌘↑"))
-        }
-        .padding(.leading, 20).padding(.trailing, 8)
-        .frame(height: 46)
-        .glass(23)
-        .shadow(color: .black.opacity(0.2), radius: 18, y: 8)
-    }
-
-    private func compactTab(_ source: LibrarySource, _ title: String) -> some View {
-        Button {
-            withAnimation(Motion.pick(Motion.spring, reduced: reduceMotion)) { app.source = source }
-        } label: {
-            Text(title).font(.system(size: 15, weight: .bold)).tracking(-0.3)
-                .foregroundStyle(app.source == source ? palette.ink : palette.ink3)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     @ViewBuilder private var libraryContent: some View {
@@ -176,7 +138,7 @@ struct LibraryColumn: View {
                     .contentTransition(.numericText())
             }
             Spacer()
-            if app.source == .library { filterControl(filterNS).transition(.opacity) } else { IPodSearchField(app: app).transition(.opacity) }
+            if app.source == .library { FilterControl(app: app).transition(.opacity) } else { IPodSearchField(app: app).transition(.opacity) }
         }
     }
 
@@ -191,40 +153,6 @@ struct LibraryColumn: View {
     private var ipodMeta: String {
         let tracks = app.library.deviceTracks
         return [L.albums(app.ipodAlbums.count), L.songs(tracks.count), L.gb(tracks.reduce(Int64(0)) { $0 + $1.size })].joined(separator: " · ")
-    }
-
-    private func filterControl(_ ns: Namespace.ID) -> some View {
-        let pendingSongs = app.library.albums.reduce(0) { $0 + max(0, $1.trackCount - $1.onDevice) }
-        let onSongs = app.library.albums.reduce(0) { $0 + min($1.onDevice, $1.trackCount) }
-        // Counts only mean something once the iPod's track list has been read.
-        let known = app.model.deviceScanned && !app.library.readingDevice
-        return HStack(spacing: 2) {
-            filterButton(.all, L.t("全部", "All"), nil, ns)
-            filterButton(.pending, L.t("待同步", "To sync"), known ? pendingSongs : nil, ns)
-            filterButton(.onDevice, L.t("已在 iPod", "On iPod"), known ? onSongs : nil, ns)
-        }
-        .padding(3)
-        .background(Capsule().fill(palette.field))
-    }
-
-    private func filterButton(_ filter: AppState.Filter, _ title: String, _ count: Int?, _ ns: Namespace.ID) -> some View {
-        let selected = app.filter == filter
-        return Button {
-            withAnimation(Motion.pick(Motion.snappy, reduced: reduceMotion)) { app.filter = filter }
-        } label: {
-            HStack(spacing: 5) {
-                Text(title)
-                if let count, count > 0 { Text("\(count)").opacity(0.6).contentTransition(.numericText()) }
-            }
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(selected ? palette.buttonInk : palette.ink2)
-            .padding(.horizontal, 11).frame(height: 24)
-            .background {
-                if selected { Capsule().fill(palette.button).matchedGeometryEffect(id: "filter", in: ns) }
-            }
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
     }
 
     private func sectionView(_ artist: String, _ albums: [LibraryAlbum], index: Int) -> some View {
@@ -607,4 +535,74 @@ private struct ScrolledPast: ViewModifier {
 private struct WallOffsetKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+/// 全部 / 待同步 / 已在 iPod. Each instance animates its own selection.
+struct FilterControl: View {
+    @ObservedObject var app: AppState
+    var small = false
+    @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var ns
+
+    var body: some View {
+        let pendingSongs = app.library.albums.reduce(0) { $0 + max(0, $1.trackCount - $1.onDevice) }
+        let onSongs = app.library.albums.reduce(0) { $0 + min($1.onDevice, $1.trackCount) }
+        // Counts only mean something once the iPod's track list has been read.
+        let known = app.model.deviceScanned && !app.library.readingDevice
+        HStack(spacing: 2) {
+            button(.all, L.t("全部", "All"), nil)
+            button(.pending, L.t("待同步", "To sync"), known ? pendingSongs : nil)
+            button(.onDevice, L.t("已在 iPod", "On iPod"), known ? onSongs : nil)
+        }
+        .padding(small ? 2 : 3)
+        .background(Capsule().fill(palette.field))
+        .fixedSize()
+    }
+
+    private func button(_ filter: AppState.Filter, _ title: String, _ count: Int?) -> some View {
+        let selected = app.filter == filter
+        return Button {
+            withAnimation(Motion.pick(Motion.snappy, reduced: reduceMotion)) { app.filter = filter }
+        } label: {
+            HStack(spacing: 5) {
+                Text(title)
+                if let count, count > 0 { Text("\(count)").opacity(0.6).contentTransition(.numericText()) }
+            }
+            .font(.system(size: small ? 11.5 : 12, weight: .medium))
+            .foregroundStyle(selected ? palette.buttonInk : palette.ink2)
+            .padding(.horizontal, small ? 9 : 11).frame(height: small ? 22 : 24)
+            .background {
+                if selected { Capsule().fill(palette.button).matchedGeometryEffect(id: "filter", in: ns) }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// 曲库 / iPod in toolbar size, shown once the big title has scrolled away.
+struct SourceTabs: View {
+    @ObservedObject var app: AppState
+    @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(spacing: 14) {
+            tab(.library, L.t("曲库", "Library"))
+            if !app.library.deviceTracks.isEmpty { tab(.ipod, "iPod") }
+        }
+        .fixedSize()
+    }
+
+    private func tab(_ source: LibrarySource, _ title: String) -> some View {
+        Button {
+            withAnimation(Motion.pick(Motion.spring, reduced: reduceMotion)) { app.source = source }
+        } label: {
+            Text(title).font(.system(size: 15, weight: .bold)).tracking(-0.3)
+                .foregroundStyle(app.source == source ? palette.ink : palette.ink3)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
 }

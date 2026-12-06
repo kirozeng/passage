@@ -132,15 +132,38 @@ struct Toolbar: View {
     @ObservedObject var app: AppState
     let showsField: Bool
     @Environment(\.palette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Scrolled past the big title: tabs to the left of the link field, filter to the right.
+    private var collapsed: Bool { showsField && app.headerCollapsed && app.openAlbum == nil }
 
     var body: some View {
         VStack {
             HStack(spacing: 0) {
-                ZStack {
+                HStack(spacing: 14) {
+                    if collapsed {
+                        SourceTabs(app: app).transition(.opacity.combined(with: .offset(x: -10)))
+                    }
+                    Spacer(minLength: 0)
                     if showsField {
-                        LinkField(app: app, large: false).frame(width: 420).transition(.opacity.combined(with: .scale(scale: 0.96)))
+                        LinkField(app: app, large: false)
+                            .frame(minWidth: 240, maxWidth: 420)
+                            .layoutPriority(1)
+                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    }
+                    Spacer(minLength: 0)
+                    if collapsed {
+                        HStack(spacing: 6) {
+                            if app.source == .library { FilterControl(app: app, small: true) } else { IPodSearchField(app: app, width: 160) }
+                            Button { app.scrollLibraryToTop() } label: { Image(systemName: "arrow.up").font(.system(size: 11, weight: .semibold)) }
+                                .buttonStyle(QuietButtonStyle())
+                                .help(L.t("回到顶部 ⌘↑", "Back to top ⌘↑"))
+                        }
+                        .transition(.opacity.combined(with: .offset(x: 10)))
                     }
                 }
+                // Clear of the window's traffic lights.
+                .padding(.leading, collapsed ? 84 : 0).padding(.trailing, collapsed ? 12 : 0)
                 .frame(maxWidth: .infinity)
                 HStack(spacing: 4) {
                     Spacer()
@@ -161,6 +184,8 @@ struct Toolbar: View {
                 .frame(width: ShellContent.stageWidth)
             }
             .padding(.top, 12)
+            .animation(Motion.pick(Motion.snappy, reduced: reduceMotion), value: collapsed)
+            .animation(Motion.pick(Motion.snappy, reduced: reduceMotion), value: app.source)
             Spacer()
         }
     }

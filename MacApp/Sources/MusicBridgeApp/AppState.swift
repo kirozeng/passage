@@ -28,6 +28,10 @@ final class AppState: ObservableObject {
     @Published var settingsOpen = false
     @Published var logsOpen = false
     @Published var toast: Toast?
+    /// The library has scrolled past its big title; the toolbar carries the tabs and filter.
+    @Published var headerCollapsed = false
+    /// Bumped to ask the library wall to scroll back to the top.
+    @Published private(set) var scrollTopRequest = 0
     @Published private(set) var downloadStartedAt: Date?
     /// Links waiting behind the current download.
     @Published private(set) var downloadQueue: [QueuedLink] = DownloadQueueStore.load() {
@@ -427,6 +431,8 @@ final class AppState: ObservableObject {
             withAnimation(Motion.soft) { self.focusCover = url }
         }
     }
+
+    func scrollLibraryToTop() { scrollTopRequest += 1 }
 
     func dismissToast() { withAnimation(Motion.spring) { toast = nil } }
 
