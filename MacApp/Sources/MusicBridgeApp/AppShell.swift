@@ -75,8 +75,14 @@ private struct ShellContent: View {
                 }
                 .transition(.opacity).zIndex(10)
             }
+            if app.quitConfirm {
+                QuitIPodSheet(app: app)
+                    .transition(.opacity)
+                    .zIndex(20)
+            }
         }
         .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.sync.phase)
+        .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.quitConfirm)
         .frame(minWidth: 1040, minHeight: 680)
         .background(palette.base)
         .ignoresSafeArea()
@@ -527,6 +533,77 @@ struct ToastPill: View {
         case .warning:
             Image(systemName: "exclamationmark.circle.fill").font(.system(size: 17)).foregroundStyle(palette.amber)
                 .shadow(color: palette.amber.opacity(0.6), radius: 4)
+        }
+    }
+}
+
+// MARK: Quit reminder
+
+/// Reminds the user to safely eject any still-connected iPod before closing the app.
+struct QuitIPodSheet: View {
+    @ObservedObject var app: AppState
+    @Environment(\.palette) private var palette
+
+    private var devices: [IPodDevice] { app.connectedIPods() }
+    private var busy: Bool { app.ejectingForQuit }
+
+    var body: some View {
+        let names = devices.map(\.name).joined(separator: L.t("、", ", "))
+        ModalCard(onDismiss: { if !busy { app.cancelQuit() } }) {
+            VStack(alignment: .leading, spacing: 0) {
+                Image(systemName: "eject.fill")
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(palette.ink)
+                    .frame(width: 44, height: 44)
+                    .background(Circle().fill(palette.field))
+                Text(devices.count > 1
+                     ? L.t("还有 \(devices.count) 台 iPod 没有推出", "\(devices.count) iPods are still connected")
+                     : L.t("iPod 还没有推出", "The iPod is still connected"))
+                    .font(.system(size: 18, weight: .semibold)).tracking(-0.3).foregroundStyle(palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 16)
+                if !names.isEmpty {
+                    Text(names)
+                        .font(.system(size: 12)).foregroundStyle(palette.ink2)
+                        .lineLimit(2)
+                        .padding(.top, 4)
+                }
+                VStack(alignment: .leading, spacing: 10) {
+                    SheetNote("cable.connector", L.t("关闭软件前建议先安全推出 iPod，再拔掉数据线，避免曲库数据受损。",
+                                                     "Eject the iPod before closing and unplugging so its library stays intact."))
+                    if let error = app.quitEjectError {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 12)).foregroundStyle(palette.amber).frame(width: 18)
+                            Text(L.t("未能安全推出：\(error)", "Couldn't eject: \(error)"))
+                                .font(.system(size: 12, weight: .medium)).foregroundStyle(palette.amber)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .padding(.top, 20)
+                HStack(spacing: 10) {
+                    Button(L.t("直接退出", "Quit Anyway")) { app.quitWithoutEjecting() }
+                        .buttonStyle(QuietButtonStyle())
+                        .disabled(busy)
+                    Spacer()
+                    Button(L.t("取消", "Cancel")) { app.cancelQuit() }
+                        .buttonStyle(QuietButtonStyle()).keyboardShortcut(.cancelAction)
+                        .disabled(busy)
+                    Button { app.ejectAndQuit() } label: {
+                        HStack(spacing: 8) {
+                            if busy { ProgressView().controlSize(.small) }
+                            Text(busy ? L.t("正在推出", "Ejecting") : L.t("推出并退出", "Eject & Quit"))
+                        }
+                    }
+                    .buttonStyle(PrimaryButtonStyle(height: 34))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(busy)
+                }
+                .padding(.top, 26)
+            }
+            .padding(30)
+            .frame(width: 420)
         }
     }
 }

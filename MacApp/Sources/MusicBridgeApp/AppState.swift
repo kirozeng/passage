@@ -37,6 +37,11 @@ final class AppState: ObservableObject {
     @Published var focusCover: URL?
     @Published var settingsOpen = false
     @Published var logsOpen = false
+    /// Shown when closing/quitting while an iPod is still connected.
+    @Published var quitConfirm = false
+    @Published private(set) var ejectingForQuit = false
+    @Published private(set) var quitEjectError: String?
+    var onQuitDecision: ((Bool) -> Void)?
     @Published var toast: Toast?
     /// The library has scrolled past its big title; the toolbar carries the tabs and filter.
     @Published var headerCollapsed = false
@@ -78,7 +83,13 @@ final class AppState: ObservableObject {
         model.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bag)
 
         model.$device.removeDuplicates().sink { [weak self] device in
-            DispatchQueue.main.async { self?.library.refreshDevice(device) }
+            DispatchQueue.main.async {
+                self?.library.refreshDevice(device)
+                self?.dismissQuitConfirmIfEjected()
+            }
+        }.store(in: &bag)
+        model.$availableDevices.removeDuplicates().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.dismissQuitConfirmIfEjected() }
         }.store(in: &bag)
         model.$busy.removeDuplicates().sink { [weak self] busy in self?.downloadStateChanged(busy) }.store(in: &bag)
         model.$failed.removeDuplicates().sink { [weak self] failed in
@@ -470,6 +481,118 @@ final class AppState: ObservableObject {
     func scrollLibraryToTop() { scrollTopRequest += 1 }
 
     func dismissToast() { withAnimation(Motion.spring) { toast = nil } }
+
+    // MARK: Quit guard
+
+    enum QuitGuard: Equatable {
+        case allow
+        case blockMovingLibrary
+        case blockWritingIPod
+        case warnConnectedIPod([IPodDevice])
+    }
+
+    var isWritingIPod: Bool {
+        if model.importing || removing { return true }
+        switch upgrade.activity {
+        case .writing, .merging: return true
+        case .idle, .matching: return false
+        }
+    }
+
+    /// Mounted iPods currently attached to this Mac.
+    func connectedIPods(isMounted: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }) -> [IPodDevice] {
+        var seen = Set<String>()
+        var result: [IPodDevice] = []
+        let candidates = (model.device.map { [$0] } ?? []) + model.availableDevices
+        for device in candidates where seen.insert(device.selectionKey).inserted {
+            if isMounted(device.rootURL) { result.append(device) }
+        }
+        return result
+    }
+
+    func evaluateQuit(allowConnectedIPod: Bool = false,
+                      isMounted: (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) }) -> QuitGuard {
+        if musicMoving != nil { return .blockMovingLibrary }
+        if isWritingIPod { return .blockWritingIPod }
+        if !allowConnectedIPod {
+            let connected = connectedIPods(isMounted: isMounted)
+            if !connected.isEmpty { return .warnConnectedIPod(connected) }
+        }
+        return .allow
+    }
+
+    func presentQuitConfirm() {
+        settingsOpen = false
+        logsOpen = false
+        quitEjectError = nil
+        if !quitConfirm {
+            withAnimation(Motion.spring) { quitConfirm = true }
+        }
+    }
+
+    func cancelQuit() {
+        guard !ejectingForQuit else { return }
+        quitEjectError = nil
+        withAnimation(Motion.spring) { quitConfirm = false }
+        onQuitDecision?(false)
+    }
+
+    func quitWithoutEjecting() {
+        guard !ejectingForQuit else { return }
+        quitEjectError = nil
+        withAnimation(Motion.spring) { quitConfirm = false }
+        onQuitDecision?(true)
+    }
+
+    func ejectAndQuit(ejection: @escaping @Sendable (IPodDevice) throws -> Void = { try NSWorkspace.shared.unmountAndEjectDevice(at: $0.rootURL) }) {
+        guard !ejectingForQuit else { return }
+        let targets = connectedIPods()
+        guard !targets.isEmpty else {
+            quitWithoutEjecting()
+            return
+        }
+        quitEjectError = nil
+        ejectingForQuit = true
+        Task { [weak self] in
+            let outcome = await Task.detached(priority: .userInitiated) { () -> Result<[IPodDevice], Error> in
+                var ejected: [IPodDevice] = []
+                for device in targets {
+                    do {
+                        try ejection(device)
+                        ejected.append(device)
+                    } catch {
+                        return .failure(error)
+                    }
+                }
+                return .success(ejected)
+            }.value
+            guard let self else { return }
+            self.ejectingForQuit = false
+            switch outcome {
+            case .success(let ejected):
+                for target in ejected {
+                    if self.model.nativeTask?.deviceUUID == target.volumeIdentifier {
+                        self.model.nativeTask?.ejected = true
+                        self.model.nativeTask?.stage = "已安全弹出，等待实机检查"
+                    }
+                }
+                self.model.refreshDevice()
+                withAnimation(Motion.spring) { self.quitConfirm = false }
+                self.onQuitDecision?(true)
+            case .failure(let error):
+                self.model.log("退出前未能安全弹出 iPod：\(error.localizedDescription)")
+                self.model.refreshDevice()
+                self.quitEjectError = error.localizedDescription
+            }
+        }
+    }
+
+    private func dismissQuitConfirmIfEjected() {
+        guard quitConfirm, !ejectingForQuit, connectedIPods().isEmpty else { return }
+        cancelQuit()
+        show(.success, title: L.t("iPod 已安全推出", "iPod safely ejected"),
+             detail: L.t("现在可以安全拔线或退出软件。", "You can now unplug or quit safely."))
+    }
 
     private func downloadStateChanged(_ busy: Bool) {
         pollTask?.cancel()

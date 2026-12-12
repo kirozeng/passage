@@ -23,8 +23,17 @@ struct LibraryColumn: View {
 
     @State private var wallScroll = ScrollMetrics()
 
+    private var showingDetail: Bool { app.openAlbum != nil || (app.upgradeOpen && app.source == .ipod) }
+
     var body: some View {
         ZStack {
+            // Keep the wall mounted underneath detail pages so its scroll position
+            // is preserved when returning from an album or the upgrade view.
+            wall
+                .allowsHitTesting(!showingDetail)
+                .disabled(showingDetail)
+                .accessibilityHidden(showingDetail)
+                .opacity(showingDetail ? 0 : 1)
             if let ref = app.openAlbum {
                 AlbumDetail(app: app, ref: ref)
                     .id(ref)
@@ -32,8 +41,6 @@ struct LibraryColumn: View {
             } else if app.upgradeOpen && app.source == .ipod {
                 UpgradePage(app: app)
                     .transition(.asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.985)), removal: .opacity))
-            } else {
-                wall.transition(.opacity)
             }
         }
         .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.openAlbum)
@@ -85,9 +92,11 @@ struct LibraryColumn: View {
             .onChange(of: app.scrollTopRequest) { _, _ in scrollToTop(proxy) }
             .onDisappear { app.headerCollapsed = false }
             .background {
-                Button("") { scrollToTop(proxy) }
-                    .keyboardShortcut(.upArrow, modifiers: .command)
-                    .opacity(0).allowsHitTesting(false)
+                if !showingDetail {
+                    Button("") { scrollToTop(proxy) }
+                        .keyboardShortcut(.upArrow, modifiers: .command)
+                        .opacity(0).allowsHitTesting(false)
+                }
             }
         }
     }
@@ -184,7 +193,7 @@ struct LibraryColumn: View {
                     AlbumCard(album: album, state: app.state(of: album),
                               fraction: album.id == app.activeDownloadID ? app.downloadFraction : 1,
                               onOpen: { open(.local(album.id)) }) { hovering in
-                        app.hoverCover(hovering ? album.cover : nil)
+                        if !showingDetail { app.hoverCover(hovering ? album.cover : nil) }
                     }
                     .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 12)), removal: .opacity))
                 }

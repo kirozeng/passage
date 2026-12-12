@@ -9,6 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var model: BridgeModel!
     private var app: AppState!
     private var languageWatch: AnyCancellable?
+    private var allowQuitWithConnectedIPod = false
+    private var pendingTerminateReply = false
 
     static func main() {
         let app = NSApplication.shared
@@ -33,6 +35,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
         model = BridgeModel(root: project)
         app = AppState(model: model)
+        app.onQuitDecision = { [weak self] shouldQuit in
+            self?.resolveQuitDecision(shouldQuit)
+        }
         installMenus()
         languageWatch = L.shared.$language.dropFirst().sink { [weak self] _ in
             DispatchQueue.main.async { self?.installMenus() }
@@ -100,27 +105,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if let url = URL(string: "https://github.com/ZexinLiu725/music-bridge") { NSWorkspace.shared.open(url) }
     }
 
+    private func resolveQuitDecision(_ shouldQuit: Bool) {
+        if shouldQuit {
+            allowQuitWithConnectedIPod = true
+            if pendingTerminateReply {
+                pendingTerminateReply = false
+                model.shutdown()
+                NSApp.reply(toApplicationShouldTerminate: true)
+            } else {
+                NSApp.terminate(nil)
+            }
+        } else if pendingTerminateReply {
+            pendingTerminateReply = false
+            NSApp.reply(toApplicationShouldTerminate: false)
+        }
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard !model.importing else {
+        switch app.evaluateQuit(allowConnectedIPod: allowQuitWithConnectedIPod) {
+        case .blockMovingLibrary:
+            app.show(.warning, title: L.t("正在移动音乐库", "Moving the music library"), detail: L.t("请等移动结束后再关闭窗口。", "Wait for the move to finish before closing."))
+            NSSound.beep()
+            return false
+        case .blockWritingIPod:
             app.show(.warning, title: L.t("正在写入 iPod", "Writing to the iPod"), detail: L.t("请等同步结束后再关闭窗口。", "Wait for the sync to finish before closing."))
             NSSound.beep()
             return false
+        case .warnConnectedIPod:
+            app.presentQuitConfirm()
+            return false
+        case .allow:
+            return true
         }
-        return true
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if app.musicMoving != nil {
+        switch app.evaluateQuit(allowConnectedIPod: allowQuitWithConnectedIPod) {
+        case .blockMovingLibrary:
             app.show(.warning, title: L.t("正在移动音乐库", "Moving the music library"), detail: L.t("请等移动结束后再退出。", "Wait for the move to finish before quitting."))
             NSSound.beep()
             return .terminateCancel
-        }
-        if model.importing {
+        case .blockWritingIPod:
             app.show(.warning, title: L.t("正在写入 iPod", "Writing to the iPod"), detail: L.t("请等同步结束后再退出。", "Wait for the sync to finish before quitting."))
             NSSound.beep()
             return .terminateCancel
+        case .warnConnectedIPod:
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            pendingTerminateReply = true
+            app.presentQuitConfirm()
+            return .terminateLater
+        case .allow:
+            model.shutdown()
+            return .terminateNow
         }
-        model.shutdown()
-        return .terminateNow
     }
 }

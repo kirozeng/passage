@@ -146,9 +146,91 @@ struct BridgeChecks {
         try IPodKnowledgeChecks.run()
         try NativeEngineChecks.run()
         try testDownloadProgressAndLibraryConfiguration()
+        try await testQuitGuardWithConnectedIPod()
         try testPlaylistPreparation()
         try await testReadinessCancellationAndOutput()
         print("PASS: device/import guards; quality/cover persistence; real launch arguments; cancellation; bounded motion/accessibility; config preservation; import path containment; stale readiness and EOF output")
+    }
+
+    @MainActor
+    static func testQuitGuardWithConnectedIPod() async throws {
+        let manager = FileManager.default
+        let base = manager.temporaryDirectory.appendingPathComponent("MusicBridgeQuitGuard-\(UUID())")
+        let mount = base.appendingPathComponent("iPod")
+        try manager.createDirectory(at: mount, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: base) }
+
+        let suite = "MusicBridgeQuitChecks.\(UUID().uuidString)"
+        let preferences = UserDefaults(suiteName: suite)!
+        defer { preferences.removePersistentDomain(forName: suite) }
+
+        let ipod = IPodDevice(name: "iPod classic", rootURL: mount, musicURL: mount.appendingPathComponent("Music"),
+                              writeState: .writable, isRockbox: false, volumeIdentifier: "VOL-QUIT-1", hasNativeDatabase: true)
+        var devices: [IPodDevice] = []
+        let model = BridgeModel(root: base, preferences: preferences, deviceProvider: { devices }, monitorDevices: false)
+        defer { model.shutdown() }
+        let app = AppState(model: model)
+
+        // No iPod connected -> allow quitting immediately.
+        precondition(app.evaluateQuit() == .allow)
+
+        // Mounted iPod -> warn before quitting unless user explicitly allowed it.
+        devices = [ipod]
+        model.refreshDevice()
+        for _ in 0..<20 where model.device == nil {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        precondition(model.device == ipod)
+        precondition(app.evaluateQuit() == .warnConnectedIPod([ipod]))
+        precondition(app.evaluateQuit(allowConnectedIPod: true) == .allow)
+        // If volume disappeared externally, no stale warning.
+        precondition(app.evaluateQuit(isMounted: { _ in false }) == .allow)
+
+        // Active writes / library move take precedence over the connected-iPod prompt.
+        model.importing = true
+        precondition(app.evaluateQuit(allowConnectedIPod: true) == .blockWritingIPod)
+        model.importing = false
+        app.musicMoving = MusicMoveProgress(done: 0, total: 10, name: "track.m4a")
+        precondition(app.evaluateQuit(allowConnectedIPod: true) == .blockMovingLibrary)
+        app.musicMoving = nil
+
+        // Cancel and quit-anyway flow.
+        var decisions: [Bool] = []
+        app.onQuitDecision = { decisions.append($0) }
+        app.presentQuitConfirm()
+        precondition(app.quitConfirm && app.quitEjectError == nil)
+        app.cancelQuit()
+        precondition(!app.quitConfirm && decisions == [false])
+
+        app.presentQuitConfirm()
+        app.quitWithoutEjecting()
+        precondition(!app.quitConfirm && decisions == [false, true])
+
+        // Eject failure keeps the confirmation open and surfaces the error.
+        struct FakeEjectError: LocalizedError { var errorDescription: String? { "设备正忙" } }
+        app.presentQuitConfirm()
+        app.ejectAndQuit { _ in throw FakeEjectError() }
+        for _ in 0..<40 where app.ejectingForQuit || app.quitEjectError == nil {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        precondition(app.quitConfirm && app.quitEjectError == "设备正忙" && decisions == [false, true])
+
+        // Eject success dismisses confirmation and approves quitting.
+        final class EjectRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            private var names: [String] = []
+            func record(_ name: String) { lock.lock(); names.append(name); lock.unlock() }
+            var values: [String] { lock.lock(); defer { lock.unlock() }; return names }
+        }
+        let recorder = EjectRecorder()
+        app.ejectAndQuit { device in
+            recorder.record(device.name)
+        }
+        for _ in 0..<40 where app.quitConfirm || app.ejectingForQuit {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        precondition(!app.quitConfirm && !app.ejectingForQuit && recorder.values == ["iPod classic"] && decisions == [false, true, true])
+        print("PASS: quit guard warns on connected iPod, blocks during writes, handles cancel/force-quit/eject-retry")
     }
 
     static func testNativeImportSafety() throws {
