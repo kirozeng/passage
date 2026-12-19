@@ -1,5 +1,20 @@
 import SwiftUI
 
+private struct ImportCountBadge: View {
+    let title: String
+    let value: Int
+    let tone: Color
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(value)").font(.system(size: 17, weight: .semibold)).monospacedDigit()
+            Text(title).font(.system(size: 10, weight: .medium))
+        }
+        .foregroundStyle(tone)
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(tone.opacity(0.10), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+    }
+}
+
 struct RockboxPlanReview: View {
     let preview: RockboxImportPreview
     let confirm: () -> Void
@@ -73,10 +88,17 @@ struct NativePlanReview: View {
             Text("确认首轮原生导入").font(.title2.bold())
             Text("导入目标：" + (plan.device.identity.importProfile?.name ?? "待确认")).font(.headline)
             Text("设备记录：" + plan.device.identity.title + " · " + plan.device.identity.status).font(.callout).foregroundStyle(.secondary)
-            Text("预计新增 \(plan.summary.additions) 首 · 已有 \(plan.summary.existing) 首")
+            HStack(spacing: 8) {
+                ImportCountBadge(title: "将新增", value: plan.summary.additions, tone: .blue)
+                ImportCountBadge(title: "已存在", value: plan.summary.existing, tone: .green)
+                if let assessment = plan.assessment {
+                    ImportCountBadge(title: "需转换", value: assessment.pending.count, tone: .orange)
+                    ImportCountBadge(title: "跳过", value: assessment.blocked.count + plan.missing, tone: .secondary)
+                }
+            }
             if let assessment = plan.assessment {
-                Text("同规格 ALAC 转换 \(assessment.sameSpecCount) 首 · 原有有损音源原样导入 \(assessment.lossyCount) 首")
-                Text("留待选择转换 \(assessment.pending.count) 首 · 无法确认 \(assessment.blocked.count) 首 · 未匹配 \(plan.missing) 首")
+                Text("同规格 ALAC \(assessment.sameSpecCount) 首 · 原有有损音源原样导入 \(assessment.lossyCount) 首 · 未匹配 \(plan.missing) 首")
+                    .font(.callout).foregroundStyle(.secondary)
                 DisclosureGroup("查看首轮兼容歌曲与规格") {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 10) {

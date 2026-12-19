@@ -37,6 +37,16 @@ struct BridgeChecks {
         precondition(pasted.links.map(\.kind) == [.album, .album, .song])
         precondition(pasted.unrecognized == 1)
         precondition(QueuedLink.links(in: "not a link").links.isEmpty)
+        let jobRoot = FileManager.default.temporaryDirectory.appendingPathComponent("MusicBridgeJobStore-\(UUID())")
+        let jobStore = DownloadJobStore(root: jobRoot)
+        let job = DownloadJob(id: "job-1", name: "测试下载", sourceURL: "https://music.apple.com/cn/album/example/1",
+                              createdAt: Date(timeIntervalSince1970: 1), updatedAt: Date(timeIntervalSince1970: 2),
+                              failureStage: "正在匹配",
+                              entries: [DownloadJobEntry(title: "测试歌曲", artist: "测试歌手", url: "https://music.apple.com/cn/song/example/2", state: .pending)])
+        try jobStore.save(job)
+        let loadedJobs = jobStore.loadAll()
+        precondition(loadedJobs.count == 1 && loadedJobs[0].hasFailure && loadedJobs[0].retryableFailureCount == 0)
+        try? FileManager.default.removeItem(at: jobRoot)
         // wrapper-lite /status: code 0 with no regions is a running service
         // without a signed-in account, not a ready one.
         precondition(WrapperStatus.parse(Data(#"{"code":0,"msg":"SUCCESS","data":{"regions":[]}}"#.utf8)) == .signedOut)
@@ -343,8 +353,10 @@ struct BridgeChecks {
         precondition(tags["title"] == "歌曲2" && tags["artist"] == "歌手2")
         let streams = object["streams"] as! [[String: Any]]
         precondition(streams.contains { $0["codec_name"] as? String == "alac" })
-        precondition(manager.fileExists(atPath: prepared.files[0].url.deletingLastPathComponent().appendingPathComponent("cover.jpg").path))
-        precondition(!manager.fileExists(atPath: prepared.files[1].url.deletingLastPathComponent().appendingPathComponent("cover.jpg").path))
+        let firstCover = prepared.files[0].url.deletingPathExtension().appendingPathExtension("jpg")
+        let secondCover = prepared.files[1].url.deletingPathExtension().appendingPathExtension("jpg")
+        precondition(manager.fileExists(atPath: firstCover.path))
+        precondition(!manager.fileExists(atPath: secondCover.path))
         let preparedBytes = try Data(contentsOf: prepared.files[0].url)
         let sourceBytes = try Data(contentsOf: downloads.appendingPathComponent("2.m4a"))
         precondition(preparedBytes == sourceBytes)

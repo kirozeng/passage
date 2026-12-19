@@ -137,7 +137,7 @@ struct LibraryColumn: View {
         withAnimation(Motion.pick(Motion.spring, reduced: reduceMotion)) { app.openAlbum = ref }
     }
 
-    private var hasIPodLibrary: Bool { !app.library.deviceTracks.isEmpty }
+    private var hasIPodLibrary: Bool { app.model.device != nil && app.model.deviceScanned }
 
     private func tab(_ source: LibrarySource, _ title: String) -> some View {
         Button {
@@ -426,9 +426,33 @@ struct IPodContent: View {
                 }
             }
         case .empty:
-            Text(L.t("没有找到匹配的歌曲。", "No matching songs."))
-                .font(.system(size: 13)).foregroundStyle(palette.ink2).padding(.top, 60).frame(maxWidth: .infinity)
+            VStack(spacing: 10) {
+                Image(systemName: app.ipodQuery.isEmpty ? "music.note.list" : "magnifyingglass")
+                    .font(.system(size: 28)).foregroundStyle(palette.ink3)
+                Text(emptyTitle).font(.system(size: 15, weight: .semibold)).foregroundStyle(palette.ink)
+                Text(emptyDetail).font(.system(size: 12)).foregroundStyle(palette.ink2)
+                    .multilineTextAlignment(.center).frame(maxWidth: 360)
+                if app.library.readingDevice {
+                    ProgressView().controlSize(.small)
+                } else if app.model.device != nil {
+                    Button(L.t("刷新设备", "Refresh device")) { app.model.requestDeviceRefresh() }
+                        .buttonStyle(PillButtonStyle(prominent: true))
+                }
+            }
+            .padding(.top, 60).frame(maxWidth: .infinity)
         }
+    }
+
+    private var emptyTitle: String {
+        if !app.ipodQuery.isEmpty { return L.t("没有找到匹配的歌曲", "No matching songs") }
+        if app.library.readingDevice { return L.t("正在读取 iPod 曲库", "Reading the iPod library") }
+        return L.t("这台 iPod 还没有歌曲", "This iPod has no songs yet")
+    }
+
+    private var emptyDetail: String {
+        if !app.ipodQuery.isEmpty { return L.t("换一个歌名或歌手关键词试试。", "Try another title or artist keyword.") }
+        if app.model.device?.hasNativeDatabase == false { return L.t("设备已连接，但尚未建立可浏览的原生音乐库；可以从右侧选择导入方式。", "The device is connected, but no browsable native library exists yet. Choose an import mode on the right.") }
+        return L.t("同步完成后，歌曲会出现在这里。", "Songs will appear here after the first sync.")
     }
 
     private func sectionTitle(_ title: String, _ meta: String) -> some View {
@@ -653,7 +677,7 @@ struct SourceTabs: View {
     var body: some View {
         HStack(spacing: 14) {
             tab(.library, L.t("曲库", "Library"))
-            if !app.library.deviceTracks.isEmpty { tab(.ipod, "iPod") }
+            if app.model.device != nil && app.model.deviceScanned { tab(.ipod, "iPod") }
         }
         .fixedSize()
     }

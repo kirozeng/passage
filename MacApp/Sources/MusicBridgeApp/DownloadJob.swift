@@ -24,6 +24,8 @@ struct DownloadJobEntry: Codable, Equatable {
     var state: DownloadJobEntryState
     var attempts: Int = 0
     var detail: String? = nil
+    /// Engine phase for a failed entry, kept for task-centre recovery.
+    var stage: String? = nil
     var review: DownloadJobReview? = nil
     /// Where the file actually came from: nil is the normal Apple route,
     /// "netease" marks a fallback download from the source platform.
@@ -55,6 +57,12 @@ struct DownloadJob: Codable, Equatable {
     var createdAt: Date
     var updatedAt: Date
     var finishedAt: Date? = nil
+    /// Set when the user stops a run. Keeping this separate from finishedAt
+    /// lets the task centre distinguish a deliberate stop from a failure.
+    var cancelledAt: Date? = nil
+    /// The last engine phase that failed, such as matching, connecting or
+    /// downloading. Older job files simply leave this nil.
+    var failureStage: String? = nil
     var entries: [DownloadJobEntry]
     var report: DownloadJobReport? = nil
 }
@@ -83,5 +91,28 @@ struct DownloadJobStore {
     func load(id: String) -> DownloadJob? {
         guard let data = try? Data(contentsOf: file(for: id)) else { return nil }
         return try? JSONDecoder().decode(DownloadJob.self, from: data)
+    }
+
+    func loadAll() -> [DownloadJob] {
+        let directory = root.appendingPathComponent("work/jobs", isDirectory: true)
+        guard let files = try? FileManager.default.contentsOfDirectory(at: directory,
+                                                                        includingPropertiesForKeys: nil,
+                                                                        options: [.skipsHiddenFiles]) else { return [] }
+        return files
+            .filter { $0.pathExtension.lowercased() == "json" }
+            .compactMap { try? JSONDecoder().decode(DownloadJob.self, from: Data(contentsOf: $0)) }
+            .sorted { $0.updatedAt > $1.updatedAt }
+    }
+}
+
+extension DownloadJob {
+    var retryableFailureCount: Int {
+        entries.filter { $0.state == .failed || $0.state == .timedOut }.count
+    }
+
+    var isCancelled: Bool { cancelledAt != nil }
+
+    var hasFailure: Bool {
+        failureStage != nil || retryableFailureCount > 0 || !(report?.failed.isEmpty ?? true) || !(report?.timedOut.isEmpty ?? true)
     }
 }

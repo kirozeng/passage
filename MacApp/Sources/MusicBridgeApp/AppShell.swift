@@ -87,6 +87,11 @@ private struct ShellContent: View {
         .background(palette.base)
         .ignoresSafeArea()
         .sheet(isPresented: $app.logsOpen) { LogsView(app: app) }
+        .sheet(isPresented: $app.taskCenterOpen) { TaskCenterView(app: app) }
+        .sheet(isPresented: $app.fullWorkspaceOpen) {
+            BridgeView(model: app.model)
+                .frame(minWidth: 980, minHeight: 680)
+        }
     }
 }
 
@@ -190,6 +195,17 @@ struct Toolbar: View {
                 .frame(maxWidth: .infinity)
                 HStack(spacing: 4) {
                     Spacer()
+                    Button { app.taskCenterOpen = true } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: app.model.downloadHistory.contains(where: { $0.retryableFailureCount > 0 }) ? "exclamationmark.circle" : "clock.arrow.circlepath")
+                            let count = app.model.downloadHistory.reduce(0) { $0 + $1.retryableFailureCount }
+                            if count > 0 {
+                                Text("\(count)").font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            }
+                        }
+                    }
+                    .buttonStyle(QuietButtonStyle())
+                    .help(L.t("下载任务中心", "Download task centre"))
                     Button { app.settingsOpen.toggle() } label: {
                         HStack(spacing: 7) {
                             Circle().fill(app.model.needsAppleLogin ? palette.amber : palette.ink).frame(width: 6, height: 6)
@@ -378,6 +394,11 @@ struct QueuePanel: View {
                                     : L.t("没有排队的链接。", "Nothing queued."))
                     .font(.system(size: 12)).foregroundStyle(palette.ink3)
                     .padding(.horizontal, 16).padding(.vertical, 12)
+                if app.clearedQueue != nil {
+                    Button(L.t("撤销清空", "Undo clear")) { app.undoClearQueue() }
+                        .buttonStyle(QuietButtonStyle())
+                        .padding(.horizontal, 10).padding(.bottom, 8)
+                }
             } else {
                 ScrollView {
                     VStack(spacing: 0) {
@@ -451,6 +472,15 @@ private struct QueueRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .help(link.url)
+        .contextMenu {
+            if position > 1 {
+                Button(L.t("移到下一个", "Download next")) { app.moveQueuedToFront(link) }
+            }
+            Button(L.t("复制链接", "Copy link")) { app.copyLink(link.url) }
+            Divider()
+            Button(L.t("移出列表", "Remove"), role: .destructive) { app.removeQueued(link) }
+        }
+        .onDeleteCommand { app.removeQueued(link) }
         .transition(.opacity.combined(with: .move(edge: .top)))
     }
 }
@@ -484,6 +514,10 @@ struct FloatingDock: View {
 
     var body: some View {
         VStack(spacing: FloatingPill.spacing) {
+            if let completion = app.completion {
+                DownloadCompletionPill(app: app, completion: completion)
+                    .transition(FloatingPill.transition)
+            }
             if let toast = app.toast {
                 ToastPill(app: app, toast: toast).id(toast.id).transition(FloatingPill.transition)
             }
@@ -495,6 +529,37 @@ struct FloatingDock: View {
         .padding(.bottom, FloatingPill.bottomInset)
         .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: app.toast)
         .animation(Motion.pick(Motion.spring, reduced: reduceMotion), value: showsSelection)
+    }
+}
+
+struct DownloadCompletionPill: View {
+    @ObservedObject var app: AppState
+    let completion: AppState.DownloadCompletion
+    @Environment(\.palette) private var palette
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 17)).foregroundStyle(palette.ink)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L.t("已下载 \(completion.count) 首", "Downloaded \(completion.count) songs"))
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(palette.ink)
+                Text(completion.deviceConnected ? L.t("现在可以预览同步计划。", "Preview the sync plan now.") : L.t("连接 iPod 后可以继续。", "Connect an iPod when you are ready."))
+                    .font(.system(size: 12)).foregroundStyle(palette.ink2)
+            }
+            Spacer(minLength: 8)
+            Button(completion.deviceConnected ? L.t("预览同步", "Preview sync") : L.t("稍后", "Later")) {
+                if completion.deviceConnected, app.model.canImport {
+                    app.sync.start(currentTrackCount: app.library.deviceTrackCount)
+                } else if !completion.deviceConnected {
+                    app.show(.info, title: L.t("音乐已保存在电脑", "Music is ready on your Mac"), detail: L.t("连接 iPod 后可从右侧预览同步。", "Connect an iPod to preview the sync."))
+                }
+                app.dismissCompletion()
+            }
+            .buttonStyle(PillButtonStyle(prominent: completion.deviceConnected))
+            Button { app.dismissCompletion() } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .bold)) }
+                .buttonStyle(QuietButtonStyle())
+        }
+        .floatingPill()
     }
 }
 
@@ -653,5 +718,146 @@ struct LogsView: View {
         }
         .padding(22)
         .frame(width: 620, height: 420)
+    }
+}
+
+struct TaskCenterView: View {
+    @ObservedObject var app: AppState
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.palette) private var palette
+
+    private var jobs: [DownloadJob] {
+        Array(app.model.downloadHistory.filter { !$0.sourceURL.isEmpty }.prefix(24))
+    }
+
+    private var retryableJobs: [DownloadJob] { jobs.filter { $0.retryableFailureCount > 0 } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L.t("下载任务中心", "Download task centre"))
+                        .font(.title3.weight(.semibold)).foregroundStyle(palette.ink)
+                    Text(L.t("保留本次下载的完成、失败和停止记录；失败歌曲可以从原阶段继续。",
+                             "Completed, failed and stopped runs stay here; failed songs can resume from their last stage."))
+                        .font(.system(size: 12)).foregroundStyle(palette.ink2)
+                }
+                Spacer()
+                if !retryableJobs.isEmpty {
+                    Button(L.t("重试全部失败", "Retry all failed")) { app.retryAllFailedDownloads() }
+                        .buttonStyle(PillButtonStyle(prominent: true))
+                }
+                Button(L.t("关闭", "Close")) { dismiss() }.buttonStyle(QuietButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+            }
+            .padding(20)
+
+            if jobs.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "checkmark.circle").font(.system(size: 28)).foregroundStyle(palette.ink3)
+                    Text(L.t("还没有下载记录", "No download records yet")).font(.system(size: 14, weight: .medium))
+                    Text(L.t("下一次粘贴链接后，任务结果会在这里保留。", "The next pasted link will leave its result here."))
+                        .font(.system(size: 12)).foregroundStyle(palette.ink2)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 10) {
+                        ForEach(jobs, id: \.id) { job in
+                            DownloadTaskRow(app: app, job: job)
+                        }
+                    }
+                    .padding(.horizontal, 20).padding(.bottom, 20)
+                }
+            }
+        }
+        .frame(width: 700, height: 520)
+        .background(palette.base)
+    }
+}
+
+private struct DownloadTaskRow: View {
+    @ObservedObject var app: AppState
+    let job: DownloadJob
+    @Environment(\.palette) private var palette
+
+    private var failedEntries: [(index: Int, entry: DownloadJobEntry)] {
+        job.entries.enumerated().compactMap { index, entry in
+            guard entry.state == .failed || entry.state == .timedOut else { return nil }
+            return (index, entry)
+        }
+    }
+
+    private var status: (String, String) {
+        if job.isCancelled { return (L.t("已停止", "Stopped"), "pause.circle") }
+        if job.finishedAt == nil { return (L.t("进行中 / 待恢复", "Running / resumable"), "arrow.down.circle") }
+        if job.hasFailure { return (L.t("完成但有失败", "Finished with failures"), "exclamationmark.circle") }
+        return (L.t("已完成", "Completed"), "checkmark.circle")
+    }
+
+    private var summary: String {
+        let downloaded = job.report?.downloaded.count ?? job.entries.filter { $0.state == .downloaded }.count
+        let skipped = job.report?.skipped.count ?? job.entries.filter { $0.state == .skipped }.count
+        let failed = job.retryableFailureCount
+        return [L.t("已完成 \(downloaded) 首", "\(downloaded) done"),
+                skipped > 0 ? L.t("跳过 \(skipped) 首", "\(skipped) skipped") : nil,
+                failed > 0 ? L.t("失败 \(failed) 首", "\(failed) failed") : nil].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: status.1).foregroundStyle(job.hasFailure ? palette.amber : palette.ink)
+                Text(job.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(palette.ink).lineLimit(1)
+                Spacer()
+                Text(status.0).font(.system(size: 11, weight: .medium)).foregroundStyle(job.hasFailure ? palette.amber : palette.ink2)
+            }
+            Text(summary).font(.system(size: 12)).foregroundStyle(palette.ink2)
+            if let stage = job.failureStage {
+                Text(L.t("失败阶段：\(stage)", "Failure stage: \(stage)"))
+                    .font(.system(size: 11)).foregroundStyle(palette.amber)
+            }
+            if let detail = job.entries.first(where: { $0.state == .failed || $0.state == .timedOut })?.detail, !detail.isEmpty {
+                Text(detail).font(.system(size: 11)).foregroundStyle(palette.ink2).lineLimit(2)
+            }
+            if let stage = job.entries.first(where: { $0.state == .failed || $0.state == .timedOut })?.stage {
+                Text(L.t("失败歌曲阶段：\(stage)", "Failed song stage: \(stage)"))
+                    .font(.system(size: 11)).foregroundStyle(palette.ink3)
+            }
+            if !failedEntries.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(failedEntries, id: \.index) { item in
+                        HStack(spacing: 7) {
+                            Image(systemName: "exclamationmark.circle").font(.system(size: 10)).foregroundStyle(palette.amber)
+                            Text(item.entry.title + (item.entry.artist.isEmpty ? "" : " · " + item.entry.artist))
+                                .font(.system(size: 11)).foregroundStyle(palette.ink).lineLimit(1)
+                            Spacer(minLength: 5)
+                            if let url = item.entry.url {
+                                Button(L.t("复制", "Copy")) { app.copyLink(url) }.buttonStyle(.link).font(.system(size: 10))
+                            }
+                            Button(L.t("重试", "Retry")) { app.retryDownload(job, entryIndex: item.index) }
+                                .buttonStyle(.link).font(.system(size: 10, weight: .semibold))
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            }
+            HStack(spacing: 8) {
+                if job.retryableFailureCount > 0 {
+                    Button(L.t("重试失败项", "Retry failed")) { app.retryDownload(job) }
+                        .buttonStyle(PillButtonStyle(prominent: true))
+                }
+                Button(L.t("复制链接", "Copy link")) { app.copyDownloadLink(job) }
+                    .buttonStyle(PillButtonStyle())
+                Button(L.t("查看日志", "View log")) { app.openTaskLog() }
+                    .buttonStyle(PillButtonStyle())
+                Spacer()
+                Text(job.updatedAt.formatted(date: .abbreviated, time: .shortened))
+                    .font(.system(size: 10)).foregroundStyle(palette.ink3)
+            }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(palette.field))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(palette.line, lineWidth: 0.5))
     }
 }

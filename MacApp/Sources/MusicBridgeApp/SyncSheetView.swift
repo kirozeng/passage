@@ -17,8 +17,7 @@ struct SyncSheet: View {
 
                 HStack(alignment: .top, spacing: 0) {
                     stat("+\(sync.confirmCount)", L.t("首新增", "new songs")).frame(maxWidth: .infinity, alignment: .leading).layoutPriority(1.4)
-                    stat("0", L.t("删除", "deleted")).frame(maxWidth: .infinity, alignment: .leading)
-                    stat("0", L.t("修改", "changed")).frame(maxWidth: .infinity, alignment: .leading)
+                    stat("\(sync.existingCount)", L.t("首已存在", "already there")).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .padding(.top, 24).padding(.bottom, 22)
                 .overlay(alignment: .bottom) { Rectangle().fill(palette.line).frame(height: 0.5) }
@@ -28,7 +27,7 @@ struct SyncSheet: View {
                     row(icon: "minus.circle", text: L.t("\(sync.blockedCount) 首无法确认音频规格，这次会跳过。", "\(L.songs(sync.blockedCount)) couldn't be checked and will be skipped."))
                         .padding(.top, 14)
                 }
-                row(icon: "checkmark.shield", text: L.t("写入前自动备份曲库与封面索引，完成后核对曲目数。", "The iPod library is backed up first and the song count is verified afterwards."))
+                row(icon: "checkmark.shield", text: L.t("本次仅新增，不会删除或修改设备上已有歌曲；写入前自动备份并核对曲目数。", "This run only adds songs; existing songs are not deleted or modified. The library is backed up first."))
                     .padding(.top, 16)
 
                 HStack(spacing: 10) {
@@ -105,7 +104,8 @@ struct SettingsPanel: View {
     @Environment(\.palette) private var palette
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 18) {
             header
             section(L.t("Apple Music", "Apple Music")) {
                 accountRow
@@ -114,6 +114,26 @@ struct SettingsPanel: View {
                     Segmented(selection: Binding(get: { app.model.quality }, set: { app.model.quality = $0 }),
                               options: [(AudioQuality.lossless, L.t("无损 48k", "Lossless 48k")), (.hiRes, L.t("高解析 192k", "Hi-Res 192k"))])
                 }
+            }
+            section(L.t("下载策略", "Download strategy")) {
+                row(icon: "arrow.down.circle", title: L.t("优先通道", "Preferred channel"), detail: L.t("Apple 负责匹配；网易云可作为已登录账号的备用源。", "Apple matches first; NetEase can fill gaps when signed in.")) {
+                    Segmented(selection: Binding(get: { app.model.downloadStrategy }, set: { app.model.downloadStrategy = $0 }),
+                              options: [(.appleFirst, L.t("Apple", "Apple")), (.neteaseFirst, L.t("网易云", "NetEase"))])
+                }
+                divider
+                Toggle(isOn: Binding(get: { app.model.fallbackEnabled }, set: { app.model.fallbackEnabled = $0 })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L.t("Apple 没货时使用备用源", "Use a fallback when Apple has no match"))
+                        Text(L.t("只使用已匹配的网易云曲目，不会自动引入新平台。", "Only exact matched NetEase tracks are used."))
+                            .font(.system(size: 11.5)).foregroundStyle(palette.ink2)
+                    }
+                }
+                .toggleStyle(.switch).tint(palette.button).padding(12)
+                divider
+                Toggle(L.t("保留原始封面", "Keep original cover"), isOn: Binding(get: { app.model.originalCover }, set: { app.model.originalCover = $0 }))
+                    .toggleStyle(.switch).tint(palette.button).padding(12)
+                Toggle(L.t("导入 iPod 时写入 256px 封面", "Write 256px covers to iPod"), isOn: Binding(get: { app.model.ipodCover256 }, set: { app.model.ipodCover256 = $0 }))
+                    .toggleStyle(.switch).tint(palette.button).padding(12)
             }
             section(L.t("曲库", "Library")) {
                 Button {
@@ -127,6 +147,30 @@ struct SettingsPanel: View {
                 .buttonStyle(RowButtonStyle())
                 divider
                 MusicFolderRow(app: app)
+            }
+            section(L.t("完整工作台", "Full workspace")) {
+                Button {
+                    app.settingsOpen = false
+                    app.fullWorkspaceOpen = true
+                } label: {
+                    row(icon: "rectangle.3.group", title: L.t("打开完整工作台", "Open full workspace"),
+                        detail: L.t(".ncm 解码、网易云扫码登录、设备选择、导入方式、备用源和封面策略都在这里。",
+                                     ".ncm decoding, NetEase QR login, device selection, import modes, fallback and cover settings live here.")) {
+                        Image(systemName: "arrow.up.forward").font(.system(size: 11, weight: .semibold)).foregroundStyle(palette.ink3)
+                    }
+                }
+                .buttonStyle(RowButtonStyle())
+                divider
+                Button {
+                    app.settingsOpen = false
+                    app.model.startNeteaseLogin()
+                    app.fullWorkspaceOpen = true
+                } label: {
+                    row(icon: "qrcode", title: L.t("网易云扫码登录", "NetEase QR login"), detail: app.model.neteaseNickname ?? L.t("尚未登录", "Not signed in")) {
+                        Image(systemName: "arrow.up.forward").font(.system(size: 11, weight: .semibold)).foregroundStyle(palette.ink3)
+                    }
+                }
+                .buttonStyle(RowButtonStyle())
             }
             section(L.t("组件", "Components")) {
                 HStack(spacing: 6) {
@@ -157,10 +201,11 @@ struct SettingsPanel: View {
                 Text(version).font(.system(size: 11)).foregroundStyle(palette.ink3).monospacedDigit()
             }
             .padding(.horizontal, 4)
+            }
+            .font(.system(size: 13))
+            .padding(18)
         }
-        .font(.system(size: 13))
-        .padding(18)
-        .frame(width: 356)
+        .frame(width: 430)
         .background(palette.base)
         .presentationBackground(palette.base)
     }

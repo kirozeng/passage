@@ -28,6 +28,7 @@ struct DeviceStage: View {
                 .frame(width: 180, height: 18).blur(radius: 4).padding(.top, -6)
                 .opacity(device == nil ? 0.3 : 1)
             head.padding(.top, 18)
+            deviceControls.padding(.top, 12)
             info.padding(.top, 18).frame(width: 240)
             Spacer(minLength: 12)
             actions.frame(height: 92, alignment: .bottom)
@@ -75,6 +76,103 @@ struct DeviceStage: View {
             parts.append("\(marketed) GB")
         }
         return parts.joined(separator: " · ")
+    }
+
+    private var deviceControls: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                if app.model.availableDevices.isEmpty {
+                    Text(app.model.checkingDevice ? L.t("正在刷新设备…", "Refreshing devices…") : L.t("没有检测到可用设备", "No available device"))
+                        .font(.system(size: 11, weight: .medium)).foregroundStyle(palette.ink2)
+                } else {
+                    Picker(L.t("设备", "Device"), selection: Binding(get: { app.model.selectedDeviceKey }, set: { app.model.selectDevice($0) })) {
+                        ForEach(app.model.availableDevices, id: \.selectionKey) { candidate in
+                            Text(deviceLabel(candidate)).tag(candidate.selectionKey)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .disabled(app.model.busy || app.model.importing)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                Button { app.model.requestDeviceRefresh() } label: {
+                    Image(systemName: app.model.checkingDevice ? "arrow.triangle.2.circlepath" : "arrow.clockwise")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .buttonStyle(QuietButtonStyle())
+                .disabled(app.model.checkingDevice || app.model.busy || app.model.importing)
+                .help(L.t("刷新设备", "Refresh devices"))
+            }
+            .frame(width: 300)
+
+            Picker(L.t("导入方式", "Import mode"), selection: Binding(get: { app.model.importMode }, set: { app.model.importMode = $0 })) {
+                ForEach(IPodImportMode.allCases) { mode in Text(mode.rawValue).tag(mode) }
+            }
+            .pickerStyle(.segmented)
+            .font(.system(size: 10))
+            .frame(width: 300)
+            .disabled(app.model.busy || app.model.importing || device == nil)
+
+            if let device {
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "folder").font(.system(size: 10))
+                        Text(L.t("目标目录", "Target") + " · " + targetDirectory)
+                        Spacer()
+                        Button(L.t("兼容详情", "Compatibility")) { app.model.compatibilityDetails = true }
+                            .buttonStyle(.link).font(.system(size: 10))
+                            .popover(isPresented: Binding(get: { app.model.compatibilityDetails }, set: { app.model.compatibilityDetails = $0 })) {
+                                IPodCompatibilityDetails(model: app.model, device: device)
+                            }
+                    }
+                    Text(app.model.importHint)
+                        .font(.system(size: 10)).foregroundStyle(palette.ink3).lineLimit(3)
+                }
+                .foregroundStyle(palette.ink2)
+                .frame(width: 300, alignment: .leading)
+            }
+
+            if let reason = syncBlocker {
+                HStack(alignment: .top, spacing: 7) {
+                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 11)).foregroundStyle(palette.amber)
+                    Text(reason).font(.system(size: 11, weight: .medium)).foregroundStyle(palette.amber)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                }
+                .frame(width: 300, alignment: .leading)
+            }
+        }
+    }
+
+    private func deviceLabel(_ candidate: IPodDevice) -> String {
+        let capacity = candidate.totalBytes.map { L.gb($0) } ?? L.t("容量未知", "size unknown")
+        return candidate.name + " · " + capacity + " · " + candidate.writeState.rawValue
+    }
+
+    private var targetDirectory: String {
+        guard let device else { return L.t("等待选择设备", "Choose a device") }
+        switch app.model.resolvedImportMode {
+        case .rockbox: return device.rootURL.lastPathComponent + "/Music/"
+        case .native: return device.rootURL.lastPathComponent + "/iPod_Control/Music + 原生曲库"
+        case nil: return device.rootURL.lastPathComponent + " · 未检测到目标曲库"
+        case .automatic: return device.rootURL.lastPathComponent + " · 自动判断"
+        }
+    }
+
+    private var syncBlocker: String? {
+        if app.model.checkingDevice { return L.t("正在刷新设备信息，完成后才能同步。", "Device refresh is still running.") }
+        if app.model.loadingLocalState { return L.t("正在读取本地歌单记录，暂时不会写入设备。", "Local playlist records are still loading.") }
+        guard let device else {
+            return app.model.availableDevices.isEmpty
+                ? L.t("尚未选择设备；普通存储盘不会作为 iPod。", "No device selected; ordinary storage disks are not treated as iPods.")
+                : L.t("已发现多台设备，请先选择目标 iPod。", "Multiple devices found; choose a target iPod first.")
+        }
+        if app.model.deviceIOFailure { return L.t("设备目录读写检查失败；请重新连接后刷新，避免继续写入。", "Device I/O failed; reconnect and refresh before writing.") }
+        if device.writeState == .readOnly { return L.t("设备当前为只读，无法同步；请检查锁定状态和系统挂载权限。", "The device is read-only; check its lock state and mount permissions.") }
+        if device.writeState == .unknown { return L.t("写入权限尚未确认，先刷新或重新检查设备。", "Write access is not confirmed; refresh or recheck the device.") }
+        if app.model.needsNativeInitialization { return L.t("尚未建立原生音乐库；点击导入会先进入备份与初始化确认。", "The native library is not initialized; import will open a backup and initialization review.") }
+        if app.model.resolvedImportMode == nil { return L.t("当前导入方式没有可用的目标曲库，请切换模式或查看兼容详情。", "The selected mode has no usable target library; switch modes or view compatibility details.") }
+        return nil
     }
 
     // MARK: The device

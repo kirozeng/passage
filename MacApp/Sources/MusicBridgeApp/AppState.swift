@@ -12,6 +12,10 @@ final class AppState: ObservableObject {
         enum Kind { case success, info, warning }
         let id = UUID(); let kind: Kind; let title: String; let detail: String
     }
+    struct DownloadCompletion: Equatable {
+        let count: Int
+        let deviceConnected: Bool
+    }
 
     let model: BridgeModel
     let library: LibraryStore
@@ -36,7 +40,9 @@ final class AppState: ObservableObject {
     var musicMoveTask: Task<Void, Never>?
     @Published var focusCover: URL?
     @Published var settingsOpen = false
+    @Published var fullWorkspaceOpen = false
     @Published var logsOpen = false
+    @Published var taskCenterOpen = false
     /// Shown when closing/quitting while an iPod is still connected.
     @Published var quitConfirm = false
     @Published private(set) var ejectingForQuit = false
@@ -59,6 +65,8 @@ final class AppState: ObservableObject {
     @Published private(set) var queuePaused = !DownloadQueueStore.load().isEmpty
     /// Bumped on every accepted paste so the link field can acknowledge it.
     @Published private(set) var queueAck = 0
+    @Published private(set) var clearedQueue: [QueuedLink]?
+    @Published private(set) var completion: DownloadCompletion?
 
     private var bag: Set<AnyCancellable> = []
     private var pollTask: Task<Void, Never>?
@@ -84,8 +92,16 @@ final class AppState: ObservableObject {
 
         model.$device.removeDuplicates().sink { [weak self] device in
             DispatchQueue.main.async {
-                self?.library.refreshDevice(device)
-                self?.dismissQuitConfirmIfEjected()
+                guard let self else { return }
+                self.library.refreshDevice(device)
+                self.dismissQuitConfirmIfEjected()
+                if device == nil {
+                    self.upgradeOpen = false
+                    self.upgradeConfirm = false
+                    self.duplicateConfirm = false
+                    if self.source == .ipod { self.source = .library }
+                    if case .ipod? = self.openAlbum { self.openAlbum = nil }
+                }
             }
         }.store(in: &bag)
         model.$availableDevices.removeDuplicates().sink { [weak self] _ in
@@ -113,16 +129,11 @@ final class AppState: ObservableObject {
                 self.library.refreshDevice(self.model.device, force: true)
             }
         }.store(in: &bag)
-        // Leave the iPod tab and any iPod album page when the device goes away.
+        // Keep an empty iPod visible: a connected device with zero songs is
+        // still a useful destination and needs an actionable empty state.
         library.$deviceTracks.sink { [weak self] tracks in
             guard let self else { return }
             DispatchQueue.main.async { self.upgrade.sync(with: tracks) }
-            guard tracks.isEmpty else { return }
-            DispatchQueue.main.async {
-                self.upgradeOpen = false; self.upgradeConfirm = false; self.duplicateConfirm = false
-                if self.source == .ipod { self.source = .library }
-                if case .ipod? = self.openAlbum { self.openAlbum = nil }
-            }
         }.store(in: &bag)
         // Which iPod copies stand for Mac files depends on the library too;
         // the album list republishes often, the set of songs rarely.
@@ -377,6 +388,7 @@ final class AppState: ObservableObject {
             show(.info, title: L.t("已经在下载列表里了", "Already in the list"), detail: "")
             return
         }
+        clearedQueue = nil
         withAnimation(Motion.spring) { downloadQueue.append(contentsOf: fresh) }
         queueAck += 1
         if !model.busy { queuePaused = false }
@@ -400,7 +412,54 @@ final class AppState: ObservableObject {
         withAnimation(Motion.spring) { downloadQueue.removeAll { $0.id == link.id } }
     }
 
-    func clearQueue() { withAnimation(Motion.spring) { downloadQueue.removeAll() } }
+    func clearQueue() {
+        guard !downloadQueue.isEmpty else { return }
+        clearedQueue = downloadQueue
+        withAnimation(Motion.spring) { downloadQueue.removeAll() }
+    }
+
+    func undoClearQueue() {
+        guard let clearedQueue else { return }
+        self.clearedQueue = nil
+        withAnimation(Motion.spring) { downloadQueue = clearedQueue }
+        if !model.busy { queuePaused = false; pumpQueue() }
+    }
+
+    func dismissCompletion() { withAnimation(Motion.spring) { completion = nil } }
+
+    func retryDownload(_ job: DownloadJob, entryIndex: Int? = nil) {
+        taskCenterOpen = false
+        model.retryFailedDownload(jobID: job.id, entryIndex: entryIndex)
+    }
+
+    func retryAllFailedDownloads() {
+        let jobs = model.downloadHistory.filter { $0.retryableFailureCount > 0 }
+        guard !jobs.isEmpty else { return }
+        taskCenterOpen = false
+        Task { [weak self] in
+            guard let self else { return }
+            for job in jobs {
+                while self.model.busy { try? await Task.sleep(for: .milliseconds(250)) }
+                guard !self.model.importing else { return }
+                self.model.retryFailedDownload(jobID: job.id)
+            }
+        }
+    }
+
+    func copyDownloadLink(_ job: DownloadJob) {
+        copyLink(job.sourceURL)
+    }
+
+    func copyLink(_ link: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(link, forType: .string)
+        show(.success, title: L.t("链接已复制", "Link copied"), detail: link)
+    }
+
+    func openTaskLog() {
+        taskCenterOpen = false
+        logsOpen = true
+    }
 
     func moveQueuedToFront(_ link: QueuedLink) {
         guard let index = downloadQueue.firstIndex(of: link), index > 0 else { return }
@@ -598,6 +657,7 @@ final class AppState: ObservableObject {
         pollTask?.cancel()
         if busy {
             downloadStartedAt = Date()
+            completion = nil
             pollTask = Task { [weak self] in
                 while !Task.isCancelled {
                     self?.library.rescan()
@@ -605,6 +665,9 @@ final class AppState: ObservableObject {
                 }
             }
         } else {
+            if !model.failed, model.completed > 0, downloadQueue.isEmpty {
+                completion = DownloadCompletion(count: model.completed, deviceConnected: model.device != nil)
+            }
             library.rescan()
             currentLink = nil
             pumpQueueSoon()

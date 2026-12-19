@@ -97,7 +97,7 @@ struct ReviewableSkip: Identifiable, Equatable {
 /// long-standing behaviour (catalog matching; NetEase only fills gaps).
 /// NetEase-first downloads straight from NetEase by track ID under the
 /// signed-in account's entitlements, and Apple matching fills the gaps.
-enum DownloadStrategy: String {
+enum DownloadStrategy: String, CaseIterable, Hashable {
     case appleFirst, neteaseFirst
 }
 
@@ -127,6 +127,7 @@ final class BridgeModel: ObservableObject {
     @Published var reviewsExpanded = false
     @Published private(set) var reviewableSkips: [ReviewableSkip] = []
     @Published var logs = ["Music Bridge 已就绪"]
+    @Published private(set) var downloadHistory: [DownloadJob] = []
     @Published var device: IPodDevice?
     /// Becomes true after the first device scan, so the UI can tell "no iPod" from "not checked yet".
     @Published private(set) var deviceScanned = false
@@ -273,6 +274,7 @@ final class BridgeModel: ObservableObject {
         neteaseCookieHeader = preferences.string(forKey: "neteaseCookieHeader")
         neteaseNickname = preferences.string(forKey: "neteaseNickname")
         neteaseIsVIP = (preferences.object(forKey: "neteaseVipType") as? Int ?? 0) > 0
+        downloadHistory = DownloadJobStore(root: root).loadAll().prefix(30).map { $0 }
         if !usesSystemDeviceProvider {
             selectedPlaylist = PlaylistLibrary(root: root).load()
             nativeTask = NativeImportTask.load(root: root)
@@ -1308,12 +1310,67 @@ final class BridgeModel: ObservableObject {
                 job.entries[index].state = .pending
             }
             job.updatedAt = Date()
+            job.cancelledAt = Date()
+            job.failureStage = nil
+            job.finishedAt = Date()
             downloadJob = job
             persistJob()
         }
         jobCurrentIndex = nil
         busy = false; phase = "已停止"; taskTitle = "任务已停止"
         taskDetail = "已下载文件保留在电脑中"; log("任务已停止。")
+    }
+
+    func retryFailedDownload(jobID: String, entryIndex: Int? = nil) {
+        guard !busy, !importing, !loadingLocalState, !shutDown,
+              var job = DownloadJobStore(root: root).load(id: jobID),
+              !job.sourceURL.isEmpty else { return }
+        let retryable = job.entries.indices.filter { index in
+            if let entryIndex { return index == entryIndex }
+            return job.entries[index].state == .failed || job.entries[index].state == .timedOut
+                || (job.failureStage != nil && job.entries[index].state == .pending)
+        }.filter { index in
+            job.entries[index].state == .failed || job.entries[index].state == .timedOut
+                || (job.failureStage != nil && job.entries[index].state == .pending)
+        }
+        guard !retryable.isEmpty else { return }
+        for index in retryable {
+            job.entries[index].state = .pending
+            job.entries[index].detail = nil
+            job.entries[index].stage = nil
+        }
+        job.finishedAt = nil
+        job.cancelledAt = nil
+        job.failureStage = nil
+        job.report = nil
+        job.updatedAt = Date()
+        downloadJob = job
+        pendingPlaylist = PlaylistLibrary(root: root).load().flatMap { $0.id == job.id ? $0 : nil }
+        selectedPlaylist = pendingPlaylist
+        source = job.sourceURL
+        persistJob()
+        refreshReviewable()
+        busy = true; failed = false; percent = 0; completed = job.entries.filter { $0.state == .downloaded }.count
+        skipped = job.entries.filter { $0.state == .skipped }.count
+        queue = job.entries.filter { $0.url != nil }.count
+        generation = UUID()
+        let session = generation
+        phase = "正在准备"; taskTitle = "正在重试下载"; taskDetail = "失败歌曲将从上次失败阶段继续"
+        workflow = Task { [self] in
+            do {
+                try applyDownloadSettings()
+                let service = importer
+                let directory = root
+                let scan = Task.detached(priority: .utility) { service.snapshotAudioFiles(in: directory) }
+                snapshot = await withTaskCancellationHandler(operation: { await scan.value }, onCancel: { scan.cancel() })
+                try Task.checkCancellation()
+                guard session == generation else { return }
+                startNextJobSong(session: session)
+            } catch {
+                guard !Task.isCancelled, session == generation else { return }
+                fail("重试没有完成", error.localizedDescription)
+            }
+        }
     }
 
     /// Stock downloader configuration, written out when a fresh
@@ -1469,14 +1526,20 @@ proxy: ""
             if timedOut {
                 job.entries[idx].state = .timedOut
                 job.entries[idx].detail = "长时间无进展，已自动跳过"
+                job.entries[idx].stage = phase
+                job.failureStage = phase
                 log("超时跳过：\(job.entries[idx].title)")
             } else if status != 0 {
                 job.entries[idx].state = .failed
                 job.entries[idx].detail = "下载器退出代码 \(status)"
+                job.entries[idx].stage = phase
+                job.failureStage = phase
                 log("下载失败：\(job.entries[idx].title)（退出代码 \(status)）")
             } else if changed.isEmpty {
                 job.entries[idx].state = .failed
                 job.entries[idx].detail = "未发现新文件"
+                job.entries[idx].stage = phase
+                job.failureStage = phase
                 log("下载失败：\(job.entries[idx].title)（未发现新文件）")
             } else if let dbid = job.entries[idx].upgradeID {
                 // Move the song out of the downloads at once, so it never
@@ -1485,15 +1548,19 @@ proxy: ""
                 if let file, (try? UpgradePaths.adopt(file, dbid: dbid, root: directory)) != nil {
                     job.entries[idx].state = .downloaded
                     job.entries[idx].detail = nil
+                    job.entries[idx].stage = nil
                 } else {
                     job.entries[idx].state = .failed
                     job.entries[idx].detail = "下载的文件没能存入升级文件夹"
+                    job.entries[idx].stage = phase
+                    job.failureStage = phase
                     log("下载失败：\(job.entries[idx].title)（文件未存入升级文件夹）")
                 }
                 onUpgradeChange?()
             } else {
                 job.entries[idx].state = .downloaded
                 job.entries[idx].detail = changed.map { $0.url.lastPathComponent }.joined(separator: "、")
+                job.entries[idx].stage = nil
             }
             job.updatedAt = Date()
             downloadJob = job
@@ -1577,7 +1644,10 @@ proxy: ""
 
     private func persistJob() {
         guard let job = downloadJob else { return }
-        do { try DownloadJobStore(root: root).save(job) }
+        do {
+            try DownloadJobStore(root: root).save(job)
+            downloadHistory = DownloadJobStore(root: root).loadAll().prefix(30).map { $0 }
+        }
         catch { log("任务记录未保存：\(error.localizedDescription)") }
     }
 
@@ -2558,7 +2628,20 @@ proxy: ""
 
     func fail(_ title: String, _ detail: String) {
         progressMonitor?.cancel()
+        let failedStage = phase
         busy = false; failed = true; phase = "需要检查"; taskTitle = title; taskDetail = detail
+        if var job = downloadJob {
+            if let index = jobCurrentIndex, job.entries.indices.contains(index), job.entries[index].state == .downloading {
+                job.entries[index].state = .failed
+                job.entries[index].detail = detail
+                job.entries[index].stage = failedStage
+            }
+            job.failureStage = failedStage
+            job.finishedAt = Date()
+            job.updatedAt = Date()
+            downloadJob = job
+            persistJob()
+        }
         log(title)
     }
 
