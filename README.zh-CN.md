@@ -2,16 +2,16 @@
 
 [English](README.md) · **简体中文**
 
-**Apple Music → iPod。** 在 Mac 上按专辑整理本地曲库，预览这次要同步的歌曲，确认后再写入 iPod。
+**Apple Music → iPod。** 在 Mac 上按专辑整理本地和 iPod 曲库。用「音质升级」（Lossless Upgrade）找出 iPod 里的有损曲目，匹配 Apple Music 上的无损版本。先预览变更，确认后再写入 iPod。
 
 **[下载 Mac 版 Passage v8.3](https://github.com/kirozeng/passage/releases/tag/app-2026-12-20-v83)** · Apple Silicon（arm64）· macOS 14 及以上
 
-在发布页的 **Assets** 下选择 **Passage.dmg**。应用使用临时签名（ad-hoc），未经 Apple 公证。下载音乐、处理音频和写入原生曲库需要[另行配置工具](#外部工具)。
+在发布页的 **Assets** 下选择 **Passage.dmg**。[按用途查看所需工具](#外部工具)。
 
 ## 安装
 
 1. 打开 DMG，将 **Passage** 拖到「应用程序」文件夹，从那里启动应用。
-2. 如果 macOS 首次启动时拦截，请先核对发布页上的 SHA-256。确认信任该版本后，前往「系统设置 → 隐私与安全性」，为 Passage 选择「仍要打开」。部分系统版本也可以按住 Control 点按应用，再选「打开」。
+2. Passage 使用临时签名（ad-hoc），未经 Apple 公证。如果首次启动时被 macOS 拦截，可前往「系统设置 → 隐私与安全性」，点击「仍要打开」。部分系统版本也可以按住 Control 点按 Passage，选择「打开」。如需校验安装包完整性，可核对发布页提供的 SHA-256。
 
 ## 界面截图
 
@@ -23,17 +23,17 @@
 
 ## 外部工具
 
-按需手动安装下列工具。DMG 不包含这些组件、数据盘、登录凭据或订阅服务。
+只整理本地曲库或把音乐传到 Rockbox，不需要配置下载器或 `podkit`。以下工具按需安装，DMG 中只包含应用。
 
 | 用途 | 手动配置 |
 | --- | --- |
-| 从 Apple Music 链接下载 | 使用自己的授权账号，按下方目录说明配置 [amdl](https://github.com/zhaarey/apple-music-downloader) 和 [wrapper-lite](https://github.com/SyngUp/wrapper/tree/lite)。 |
+| 直接从 Apple Music 链接下载音乐 | 只有这一步需要 [amdl](https://github.com/zhaarey/apple-music-downloader) 和 [wrapper-lite](https://github.com/SyngUp/wrapper/tree/lite)。请使用自己的授权账号，按下方说明配置。 |
 | 检查音频规格或转换音频 | 安装 [FFmpeg](https://ffmpeg.org/download.html)，确保 `/opt/homebrew/bin` 或 `/usr/local/bin` 下有 `ffprobe` 和 `ffmpeg`。 |
-| 写入 iPod 原生曲库 | 将 [podkit 0.6.0](https://github.com/jvgomg/podkit/releases/tag/podkit%400.6.0) 安装到 `/opt/homebrew/bin/podkit` 或 `/usr/local/bin/podkit`。Rockbox 文件传输不需要 podkit。 |
+| 写入原厂 iPod 曲库 | 将 [podkit 0.6.0](https://github.com/jvgomg/podkit/releases/tag/podkit%400.6.0) 安装到 `/opt/homebrew/bin/podkit` 或 `/usr/local/bin/podkit`。 |
 
 ### Apple Music 下载
 
-Passage 可读取 Apple Music 单曲、专辑和歌单链接。请按上游项目说明配置工具，并确认你的安装包含适配 macOS 的启动脚本和下列文件。Passage 在 `~/Library/Application Support/MusicBridge/` 下查找这些组件。
+Passage 可读取 Apple Music 单曲、专辑和歌单链接。请按上游项目说明配置工具，并确认你的安装包含适配 macOS 的启动脚本和下列文件。Passage 在 `~/Library/Application Support/MusicBridge/` 下查找这些组件（沿用原项目目录名，兼容旧版配置）。
 
 ```text
 amdl
@@ -44,7 +44,7 @@ work/wrapper-lite-macos/
   qemu/data.img
 ```
 
-wrapper 在本机使用 `12340` 端口，需要有效的 ext4 数据盘镜像。应用可在工作目录中生成初始 `config.yaml`。装到「应用程序」后，工作目录通常为 `~/MusicBridge/`。请按下载器说明在本机补齐配置，不要公开凭据、令牌、登录数据或音乐文件。
+wrapper 在本机使用 `12340` 端口，需要有效的 ext4 数据盘镜像。应用可在工作目录中生成初始 `config.yaml`。装到「应用程序」后，工作目录通常为 `~/MusicBridge/`（沿用原项目目录名以兼容旧数据）。请按下载器说明在本机补齐配置，不要公开凭据、令牌、登录数据或音乐文件。
 
 ## 第一次同步
 
