@@ -1,94 +1,74 @@
 # Passage
 
-<p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
+[English](README.md) · **简体中文**
 
-面向 Apple Music → iPod 流程的原生 macOS 工具，支持本地曲库整理与明确确认后的 iPod 导入。
+**Apple Music → iPod。** 在 Mac 上按专辑整理本地曲库，预览这次要同步的歌曲，确认后再写入 iPod。
+
+**[下载 Mac 版 Passage v8.3](https://github.com/kirozeng/passage/releases/tag/app-2026-12-20-v83)** · Apple Silicon（arm64）· macOS 14 及以上
+
+在发布页的 **Assets** 下选择 **Passage.dmg**。应用使用临时签名（ad-hoc），未经 Apple 公证。下载音乐、处理音频和写入原生曲库需要[另行配置工具](#外部工具)。
+
+## 安装
+
+1. 打开 DMG，将 **Passage** 拖到「应用程序」文件夹，从那里启动应用。
+2. 如果 macOS 首次启动时拦截，请先核对发布页上的 SHA-256。确认信任该版本后，前往「系统设置 → 隐私与安全性」，为 Passage 选择「仍要打开」。部分系统版本也可以按住 Control 点按应用，再选「打开」。
 
 ## 界面截图
 
-![Passage 曲库总览](docs/screenshots/passage-library-overview.jpg)
-![Passage 艺术家曲库](docs/screenshots/passage-library-artist.jpg)
-![Passage 无损升级](docs/screenshots/passage-lossless-upgrade.jpg)
+![iPod 曲库中的专辑封面、设备容量和有损音轨检查入口](docs/screenshots/passage-library-overview.jpg)
 
-> **Fork 与源码状态**
->
-> 本仓库基于 [ZexinLiu725/music-bridge](https://github.com/ZexinLiu725/music-bridge) 开发，是独立维护的 fork，不是原作者的官方发行版或支持渠道。原项目的 MIT 许可证、版权声明和第三方条款保留在 [LICENSE](LICENSE) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 中。
->
-> 当前是源码测试版。本仓库目前没有 GitHub Release、Tag、预构建 App、组件压缩包或 data-disk 资产。旧文档里的组件包、data-disk 和旧 App 压缩包地址都不能作为安装说明。
+![按歌手分组的本地专辑和已连接的 iPod](docs/screenshots/passage-library-artist.jpg)
 
-## 功能
+![无损升级界面中的候选曲目与时长差异](docs/screenshots/passage-lossless-upgrade.jpg)
 
-- 读取 Apple Music 的公开单曲、专辑和歌单链接。
-- 通过 Apple Music 连接下载到本地曲库，再按你的确认导入 iPod。
-- 调用你在本机单独安装的 amdl 下载器和 wrapper-lite 服务。
-- 只有在你确认后，才把下载文件复制到已挂载且可写的 iPod。
-- 支持 Rockbox 和原生 iPod 音乐库。设备识别不等于已经验证过每台设备的实际播放。
-- 在对应导入路径支持的范围内保留歌单顺序、标签、内嵌封面和安全备份。
+## 外部工具
 
-完整下载链路和实体设备流程依赖外部服务、Apple 账号及具体硬件行为。第一次使用请先选少量歌曲，并提前备份设备。
+按需手动安装下列工具。DMG 不包含这些组件、数据盘、登录凭据或订阅服务。
 
-## 从干净克隆构建
+| 用途 | 手动配置 |
+| --- | --- |
+| 从 Apple Music 链接下载 | 使用自己的授权账号，按下方目录说明配置 [amdl](https://github.com/zhaarey/apple-music-downloader) 和 [wrapper-lite](https://github.com/SyngUp/wrapper/tree/lite)。 |
+| 检查音频规格或转换音频 | 安装 [FFmpeg](https://ffmpeg.org/download.html)，确保 `/opt/homebrew/bin` 或 `/usr/local/bin` 下有 `ffprobe` 和 `ffmpeg`。 |
+| 写入 iPod 原生曲库 | 将 [podkit 0.6.0](https://github.com/jvgomg/podkit/releases/tag/podkit%400.6.0) 安装到 `/opt/homebrew/bin/podkit` 或 `/usr/local/bin/podkit`。Rockbox 文件传输不需要 podkit。 |
 
-构建 App 不需要外部下载工具。
+### Apple Music 下载
 
-需要 macOS 14 或更新版本、Swift 6 或更新版本以及 macOS SDK。已验证环境为 Apple Silicon 与 macOS 27.2，其他系统尚未测试。
+Passage 可读取 Apple Music 单曲、专辑和歌单链接。请按上游项目说明配置工具，并确认你的安装包含适配 macOS 的启动脚本和下列文件。Passage 在 `~/Library/Application Support/MusicBridge/` 下查找这些组件。
 
-    swift build --package-path MacApp
-    bash script/check.sh
-    bash script/build_and_run.sh --verify
-    bash script/package_dmg.sh
+```text
+amdl
+libtemari.dylib
+work/wrapper-lite-macos/
+  start-local.sh
+  login-local.sh
+  qemu/data.img
+```
 
-script/build_and_run.sh 会创建 dist/Passage.app。script/package_dmg.sh 会重新构建 App、核对临时签名，并生成包含 Passage.app 和 Applications 快捷方式的 dist/Passage.dmg。Bundle 版本来自仓库根目录、应纳入版本控制的 VERSION 文件。旧克隆缺少该文件时，构建脚本使用可复现的开发版本 0.0.0-dev 并打印警告。App 和 DMG 都使用临时 ad-hoc 签名，未公证。首次打开可能需要右键点击 Passage 选择“打开”，或在系统设置中放行。本仓库目前没有已发布的安装包或预构建下载。
+wrapper 在本机使用 `12340` 端口，需要有效的 ext4 数据盘镜像。应用可在工作目录中生成初始 `config.yaml`。装到「应用程序」后，工作目录通常为 `~/MusicBridge/`。请按下载器说明在本机补齐配置，不要公开凭据、令牌、登录数据或音乐文件。
 
-## 配置外部下载工具
+## 第一次同步
 
-源码分发不包含下载器、wrapper、登录状态、配置文件或数据盘。由于本仓库没有已发布且可验证的组件资产，自动安装组件功能已关闭。
+1. 先备份 iPod，从本地曲库里选几首歌试用。
+2. 连接 iPod，确认设备正确、已挂载且可写。查看同步预览，留意标记为转换或跳过的曲目。
+3. 确认导入，完成后安全弹出 iPod，并在设备上试听。连接设备或完成下载都不会自动导入。
 
-请按各自项目的说明单独安装并遵守其许可证。
+实际播放取决于机型、固件和音频格式。欢迎在 [Issues](https://github.com/kirozeng/passage/issues) 反馈 iPod 型号、原厂系统或 Rockbox 版本、macOS 版本，以及识别、导入、播放各步的结果。请隐去序列号和账号信息。
 
-- [amdl](https://github.com/zhaarey/apple-music-downloader)
-- [wrapper-lite](https://github.com/WorldObservationLog/wrapper/tree/lite)
+## 从源码构建
 
-App 使用 Application Support 下的 MusicBridge 目录保存手动安装的组件。
+需要 macOS 14 及以上、Swift 6 及以上和 macOS SDK。在仓库根目录执行以下命令。构建应用本身无需安装上述音乐工具。
 
-    amdl
-    libtemari.dylib
-    work/wrapper-lite-macos/
+```sh
+swift build --package-path MacApp
+bash script/check.sh
+bash script/build_and_run.sh --build-only
+bash script/package_dmg.sh
+```
 
-wrapper 目录需要包含 wrapper-lite 提供的启动与登录文件，qemu/data.img 需要是真正的 ext4 镜像。旧版本把 amdl 和 work/wrapper-lite-macos 放在项目根目录时，首次启动会复制到 Application Support，原文件不会删除。
+脚本读取 [VERSION](VERSION) 中的版本号，生成 `dist/Passage.app` 和 `dist/Passage.dmg`。本地开发时，可运行 `bash script/install_native_engine.sh` 将 podkit 0.6.0 下载到当前仓库的 `work/native-tools/` 目录。该脚本不会全局安装 podkit。
 
-config.yaml 留在项目或选定的音乐库目录中，不属于仓库内容。App 可能自动生成带有 media-user-token、authorization-token 等字段的占位配置，请按下载器项目的方式替换为你自己的值。不要提交配置、登录状态、Cookie、令牌或下载音乐。
+## 致谢与许可
 
-wrapper 服务监听 http://127.0.0.1:12340。音频检查需要 FFmpeg 提供的 ffprobe。Apple 密码只在外部工具的本机登录流程中输入，App 不保存密码。
+Passage 基于 [ZexinLiu725/music-bridge](https://github.com/ZexinLiu725/music-bridge) 独立开发和维护，感谢原作者的工作。源码采用 [MIT 许可证](LICENSE)，保留上游原始版权声明。Passage 的使用问题请在本仓库反馈。
 
-## 导入 iPod
-
-1. 先备份 iPod，并以可写卷挂载。
-2. 在本地音乐库放入少量下载好的音频。
-3. 连接 iPod，等待 App 识别受支持的设备卷。
-4. 检查预览，明确确认后再导入。
-5. 安全弹出 iPod，并在设备上验证播放。
-
-下载完成或设备出现时都不会自动导入。相同路径且大小相同的文件可能复用，大小相同不代表内容相同。设备写入不能替代备份。
-
-原生导入路径使用 [podkit 0.6.0](https://github.com/jvgomg/podkit/tree/podkit%400.6.0)，可用 bash script/install_native_engine.sh 单独安装。该脚本从 podkit 上游 Release 下载文件到被忽略的 work 目录，安装过程不会修改 iPod。
-
-## 更新与发布
-
-App 只检查 kirozeng/passage 自己的 Release，并忽略组件包 Tag。仓库没有 App Release 时不会显示更新提示。当前仓库没有 Release 或 Tag，因此源码构建与手动配置外部依赖是唯一诚实可用的分发形态。
-
-## 第三方资源与图标素材
-
-外部工具、服务、CC BY iPod 参考图、用户提供的产品界面截图、Apple 与 iPod 商标以及项目图标素材，记录在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 和 [MacApp/Resources/CREDITS.md](MacApp/Resources/CREDITS.md) 中。
-
-三张 README 截图是基于项目所有者提供的截图、经 Mivo 清理后导出为 JPEG 的版本。截图中可见的专辑封面、字体、商标和其他第三方元素没有在本仓库中单独重新授权，也不被表述为已获得本仓库的独立授权。处理后图片的公开使用仍需项目所有者确认。
-
-## 隐私与合法使用
-
-歌单元数据和封面会请求 Apple Music 的接口。音频下载与登录状态留在你配置的本地工具中。本项目不提供订阅、账号、下载器二进制或访问音乐的授权。
-
-只处理你有权访问的音乐。Apple、iPod、Apple Music 和其他产品名称属于各自权利人。本项目与 Apple 或原作者没有关联，也没有获得其背书。
-
-## 许可证
-
-本仓库源码采用 [MIT License](LICENSE)，并保留上游项目原有的版权声明。外部依赖、服务、商标和素材遵守各自条款。重新分发构建产物前请阅读第三方声明。
+Passage 向 Apple Music 请求元数据和封面。请只处理你有权使用的音乐，并遵守服务条款。本项目未获 Apple 背书。外部工具、图像与商标各有许可条件，详见[第三方声明](THIRD_PARTY_NOTICES.md)和[图片署名](MacApp/Resources/CREDITS.md)。

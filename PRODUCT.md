@@ -1,31 +1,28 @@
 # Passage
 
-Native macOS software for downloading Apple Music links locally and explicitly importing music to a writable Rockbox or supported stock-firmware iPod. The product flow is intentionally limited to Apple Music → iPod.
+Passage is a native Mac app for the Apple Music → iPod workflow. It keeps downloads in a local library and asks for confirmation before an import. The [v8.3 DMG](https://github.com/kirozeng/passage/releases/tag/app-2026-12-20-v83) runs on Apple Silicon with macOS 14 or later.
 
-## Platform
-macOS 14+, SwiftUI hosted in an AppKit window, SwiftPM executable packaged as an application.
+See the [setup guide](README.md) or [简体中文指南](README.zh-CN.md) for first launch, manual dependencies and a small test import.
 
-## Confirmed requirements
-- The user-supplied screenshot is the sole visual authority. Preserve its Chinese copy, two-column composition, colors, typography, card sizes, input and button geometry.
-- Always run against real local services and real volume detection. No demonstration mode, fixed device name, fictitious writable state, or demonstration badge. Device access can be writable, read-only, or unconfirmed; allow import only for verified writable devices.
-- Offer ALAC lossless with maximum sample rates of 192 kHz (default highest) and 48 kHz. Persist the selection and pass the corresponding --alac-max argument to the downloader. Actual source quality may be lower.
-- Keep downloads and iPod import separate. Never import automatically.
-- Preserve the Muse backup. Use only a project-local copy of the 67108864-byte disk.
-- No commits, pushes, deployment, or external account changes are requested.
-- The 2026-10-16 revision adds system translucency, bounded pointer-responsive panel motion and coherent interruptible state transitions. Respect Reduce Motion, Reduce Transparency and Increased Contrast. Keep directory scans off the UI thread and preserve real device state.
+## Product scope
 
-## Runtime
-The existing amdl executable and wrapper-lite QEMU assets are copied locally from the surviving iPod workspace. Restored disk presence does not prove that the saved Apple login is still valid.
+- Browse music locally, review candidate track matches and preview a sync. Users decide when to write to the device.
+- Check the connected device and its write access. A successful import still needs a playback check on the iPod.
+- Keep Rockbox transfers separate from stock iPod library imports. The stock path uses podkit 0.6.0.
+- Default to the 48 kHz lossless download tier. The higher tier allows up to 192 kHz. Source availability and device compatibility vary.
+- Use SwiftUI in an AppKit window and respect the system accessibility settings for motion, transparency and contrast.
 
-## 原生无损导入设计草案 · 2026-10-21
+## 原生无损导入设计记录 · 2026-10-21
 
-已实现设备型号代码识别、沿当前卷读取的 USB 家族交叉核对、离线知识库、严格同规格规划及两阶段选择。首批识别覆盖 Video 5/5.5、Classic 2007/2008/2009，并明确拦截已识别的 nano 6 原生库。按 2026-10-21 最新用户指示，默认原生目标改为 Classic 3G（2009），导入目标为 ALAC 16bit / 44.1 或 48kHz 单/双声道；未知机型可按此默认目标规划，但不改变实际识别结果。其他已识别机型保留各自配置，冲突继续拦截。此配置不冒充 Apple 官方未公布的 ALAC 音频上限，未有实体设备播放或 DAC 输出测量。下面保留完整设计与验收边界。
+以下保留当时的设计目标、方案和验收标准。当前版本的安装步骤和运行条件见[简体中文指南](README.zh-CN.md)。文中的机型和音频参数用于规划导入，实际播放仍需在对应设备上验证。
+
+已实现设备型号代码识别、沿当前卷读取的 USB 家族交叉核对、离线知识库、严格同规格规划及两阶段选择。首批识别覆盖 Video 5/5.5、Classic 2007/2008/2009，并明确拦截已识别的 nano 6 原生库。当时将默认原生目标设为 Classic 3G（2009），导入目标为 ALAC 16bit / 44.1 或 48kHz 单/双声道；未知机型可按此默认目标规划，但不改变实际识别结果。其他已识别机型保留各自配置，冲突继续拦截。此配置不冒充 Apple 官方未公布的 ALAC 音频上限，未有实体设备播放或 DAC 输出测量。下面保留完整设计与验收边界。
 
 原生同步已停用 high 自动转换策略：本地生成并校验 ALAC 后，要求 podkit 计划只复制，任何再次转码都会被拒绝。高规格文件在首轮之后集中选择。重采样实际检测 soxr，可用时采用 28bit 精度；否则采用 SWR 64 抽头、10 位相位、0.97 截止系数。重采样后测量峰值，只在必要时施加最小防削波衰减并记录；最终 16 位量化使用 TPDF 抖动。同规格转码不施加这些音频处理。
 
 ### 产品原则
 
-- 默认下载可获得的最高规格，电脑原文件保留。
+- 保留电脑上的原文件，导入时单独判断设备能否播放所选规格。
 - 导入时先处理设备兼容的同规格无损歌曲；不静默降采样、降位深、混音或转成 AAC。
 - 完成本轮兼容歌曲处理后，集中展示待转换项，由用户选择转换并继续，或本次跳过。
 - Rockbox 原有功能保持独立；同一设备上出现两套文件，不代表已识别当前启动系统。
@@ -99,7 +96,7 @@ The existing amdl executable and wrapper-lite QEMU assets are copied locally fro
 3. 两阶段界面与转换执行：用户最终选择发生在兼容歌曲处理完成后，原文件不变，目标规格清楚。
 4. 先用临时库测试规则及写库，再按已确认的目标机型做经授权的实体设备测试。定向无损转码测试逐样本核对解码结果，不使用哈希；数据库读回与设备播放验收分开报告。
 
-未完成实机验证的能力必须保持“未实机验证”；这份设计不授权初始化、格式化、恢复或改写当前连接的 iPod，也不包含提交、推送或发布。
+未完成实机验证的能力必须保持“未实机验证”。
 
 ### 8. 原生导入完整流程
 

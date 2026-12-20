@@ -1,22 +1,21 @@
 # Third-party notices
 
-This repository contains the Passage Swift and AppKit source, iPod import logic, build scripts, and project artwork. The source license is the MIT license in [LICENSE](LICENSE). That license does not automatically cover external programs, services, trademarks, reference images, or artwork.
+Passage is independently maintained and based on [ZexinLiu725/music-bridge](https://github.com/ZexinLiu725/music-bridge). The [MIT License](LICENSE) retains the upstream copyright notice, © 2026 liuzexin725-maker. External software, services, media and trademarks remain subject to their own terms.
 
 ## External tools and services
 
-- [zhaarey/apple-music-downloader](https://github.com/zhaarey/apple-music-downloader) — an external amdl executable. This repository does not include its source, binary, configuration, media fixtures, or runtime data. Follow its upstream license and instructions.
-- [WorldObservationLog/wrapper](https://github.com/WorldObservationLog/wrapper/tree/lite) — the external wrapper-lite service. It is installed and configured by the user. This repository does not include its source, binary, login state, or data disk.
-- [podkit 0.6.0](https://github.com/jvgomg/podkit/tree/podkit%400.6.0) — an external process used by the stock iPod import path. The install script downloads it from the upstream Release into ignored work files. The project does not redistribute the binary. Bun, libgpod, and other bundled dependencies keep their own license obligations.
-- [Apple Music](https://music.apple.com/) — public web and catalogue endpoints used for link resolution and catalog access. The project does not provide an Apple account or subscription.
-- [TuneMyMusic](https://www.tunemymusic.com/) — an external migration link shown by the app. The user decides whether to visit it and must follow its terms.
+The [setup guide](README.md) describes the tools to install separately. The Passage DMG does not include these tools or their runtime data.
 
-## Reference data and image assets
+- [amdl](https://github.com/zhaarey/apple-music-downloader) and [wrapper-lite](https://github.com/SyngUp/wrapper/tree/lite) provide the external download and local service components. Follow their upstream instructions and licenses. Passage does not supply a data disk, account or login state.
+- [FFmpeg](https://ffmpeg.org/download.html) provides `ffprobe` for audio inspection and `ffmpeg` for conversion. Licensing depends on the build you install.
+- [podkit 0.6.0](https://github.com/jvgomg/podkit/releases/tag/podkit%400.6.0) is the external tool for stock iPod imports. The optional [development install script](script/install_native_engine.sh) downloads the upstream binary into the local checkout. Bun, libgpod and other dependencies retain their own license obligations.
+- [Apple Music](https://music.apple.com/) supplies catalog metadata and artwork. Users are responsible for their own access rights, subscription and compliance with service terms.
 
-- Device knowledge references [Apple model identification](https://support.apple.com/en-us/103823) and the [libgpod model table](https://github.com/gtkpod/libgpod/blob/main/src/itdb_device.c). These references are not copied into the repository.
-- The default Classic 3G import target is a software configuration. The [Classic 3G specification](https://support.apple.com/kb/SP572?locale=en_US) confirms Apple Lossless support but does not establish a universal decoder limit for every file.
-- ipod-classic-silver.png is credited to Michał Sulik under CC BY 3.0 in [MacApp/Resources/CREDITS.md](MacApp/Resources/CREDITS.md). The attribution records background removal and resizing.
-- docs/screenshots/passage-library-overview.jpg, passage-library-artist.jpg, and passage-lossless-upgrade.jpg are JPEG exports of Mivo-cleaned product interface images based on screenshots supplied by the project owner and copied into this repository for the README on 2026-12-20. They are processed versions, not a separate authorization grant. Album artwork, fonts, trademarks, and other third-party elements visible inside the screenshots are listed factually and are not separately relicensed by this repository. Public use of the processed images still requires the project owner's confirmation. The supplied iPod screen images visibly retain the historical “MUSIC BRIDGE” label from the source interface.
-- MusicBridgeArtwork.png and the derived icon files have no verifiable provenance or license record in this repository. Do not assume that the MIT source license covers them. Before public redistribution, obtain a written permission record from the asset owner, or replace/remove the assets and update the credits.
-- Apple, iPod, Apple Music, and related product names and product imagery belong to their respective rights holders. This project is independent and has no Apple endorsement.
+## Device references
 
-The project does not distribute music, lyrics, album covers downloaded from services, login credentials, cookies, subscription access, or a component archive. Users remain responsible for copyright, licensing, and service terms for content they access.
+Passage uses [Apple’s iPod identification guide](https://support.apple.com/en-us/103823) and the [libgpod model table](https://github.com/gtkpod/libgpod/blob/main/src/itdb_device.c) as references. The iPod classic (Late 2009) import profile is a software setting. Apple’s specification SP572 lists Apple Lossless support without establishing a universal limit for sample rate or bit depth. Confirm playback on the actual device.
+
+## Artwork and trademarks
+
+- [Image credits](MacApp/Resources/CREDITS.md) document Michał Sulik’s CC BY 3.0 iPod photograph, edits to the image, the README screenshots and the app icon. The source license grants no additional rights to third-party artwork. Confirm permission before reusing or redistributing these assets.
+- Apple, Apple Music, iPod and related names and imagery belong to their respective rights holders. Passage is independent of Apple.
