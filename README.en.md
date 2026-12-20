@@ -86,7 +86,7 @@ The app only checks releases from kirozeng/passage. It ignores component-pack ta
 
 External tools, services, the CC BY iPod reference image, the user-provided product interface screenshots, Apple and iPod trademarks, and project artwork are documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [MacApp/Resources/CREDITS.md](MacApp/Resources/CREDITS.md).
 
-The three README screenshots were supplied by the project owner and copied into this repository. They are shown as provided. Album artwork, fonts, trademarks, and other third-party elements visible inside the screenshots are not separately relicensed or presented as independently authorized by this repository.
+The three README screenshots are Mivo-cleaned versions based on screenshots supplied by the project owner, exported as JPEG files for this repository. Album artwork, fonts, trademarks, and other third-party elements visible inside the screenshots are not separately relicensed or presented as independently authorized by this repository. Public use of the processed images still requires the project owner's confirmation.
 
 ## Privacy and legal use
 

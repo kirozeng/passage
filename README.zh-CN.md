@@ -86,7 +86,7 @@ App 只检查 kirozeng/passage 自己的 Release，并忽略组件包 Tag。仓�
 
 外部工具、服务、CC BY iPod 参考图、用户提供的产品界面截图、Apple 与 iPod 商标以及项目图标素材，记录在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 和 [MacApp/Resources/CREDITS.md](MacApp/Resources/CREDITS.md) 中。
 
-三张 README 截图由项目所有者提供并复制到本仓库，按原图展示。截图中可见的专辑封面、字体、商标和其他第三方元素没有在本仓库中单独重新授权，也不被表述为已获得本仓库的独立授权。
+三张 README 截图是基于项目所有者提供的截图、经 Mivo 清理后导出为 JPEG 的版本。截图中可见的专辑封面、字体、商标和其他第三方元素没有在本仓库中单独重新授权，也不被表述为已获得本仓库的独立授权。处理后图片的公开使用仍需项目所有者确认。
 
 ## 隐私与合法使用
 
