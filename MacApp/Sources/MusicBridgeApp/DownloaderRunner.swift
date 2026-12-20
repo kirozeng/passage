@@ -114,8 +114,8 @@ final class DownloaderRunner: NSObject {
 
     static func arguments(urls: [String], wrapperURL: URL, quality: AudioQuality, batchFolder: String? = nil) -> [String] {
         var arguments = ["--lite-server", wrapperURL.absoluteString, "--alac-max", String(quality.maximumSampleRate), "--json"]
-        // When a playlist was resolved into individual songs (e.g. a NetEase
-        // playlist), amdl would otherwise file each song under its own
+        // When a playlist was resolved into individual songs, amdl would
+        // otherwise file each song under its own
         // artist/album folders. --save-subfolder makes the batch land flat in
         // one folder named after the playlist instead. Requires an amdl build
         // that knows the flag.

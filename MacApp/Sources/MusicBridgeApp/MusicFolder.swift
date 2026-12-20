@@ -216,7 +216,7 @@ enum MusicFolderMover {
             return Outcome()
         }
 
-        let staging = plan.destination.appendingPathComponent(".Music Bridge 迁移中", isDirectory: true)
+        let staging = plan.destination.appendingPathComponent(".Passage 迁移中", isDirectory: true)
         try? fm.removeItem(at: staging)
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
         var done: Int64 = 0

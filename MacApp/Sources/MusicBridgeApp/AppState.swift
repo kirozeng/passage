@@ -40,7 +40,6 @@ final class AppState: ObservableObject {
     var musicMoveTask: Task<Void, Never>?
     @Published var focusCover: URL?
     @Published var settingsOpen = false
-    @Published var fullWorkspaceOpen = false
     @Published var logsOpen = false
     @Published var taskCenterOpen = false
     /// Shown when closing/quitting while an iPod is still connected.
@@ -377,8 +376,8 @@ final class AppState: ObservableObject {
         guard !parsed.links.isEmpty else {
             if !text.trimmed.isEmpty {
                 show(.warning, title: L.t("链接暂不识别", "Link not recognised"),
-                     detail: L.t("支持 Apple Music 专辑、单曲和歌单，以及网易云、QQ 音乐、酷狗歌单链接。",
-                                 "Apple Music albums, songs and playlists, and NetEase, QQ Music or Kugou playlists are supported."))
+                     detail: L.t("支持 Apple Music 专辑、单曲和公开歌单链接。",
+                                 "Apple Music albums, songs and public playlists are supported."))
             }
             return
         }

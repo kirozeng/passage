@@ -27,14 +27,6 @@ struct DownloadJobEntry: Codable, Equatable {
     /// Engine phase for a failed entry, kept for task-centre recovery.
     var stage: String? = nil
     var review: DownloadJobReview? = nil
-    /// Where the file actually came from: nil is the normal Apple route,
-    /// "netease" marks a fallback download from the source platform.
-    var source: String? = nil
-    /// The song's ID on the source platform, kept so the fallback source
-    /// can fetch this exact track later without any fuzzy matching.
-    var neteaseID: String? = nil
-    /// The track's ID on QQ Music / Kugou for entries from those platforms.
-    var platformID: String? = nil
     /// Set for iPod upgrade runs: the database id of the iPod song this
     /// download replaces.
     var upgradeID: String? = nil
@@ -47,7 +39,6 @@ struct DownloadJobReport: Codable, Equatable {
     var failed: [String]
     var timedOut: [String]
     var warnings: [String] = []
-    var fallbackDownloads: [String] = []
 }
 
 struct DownloadJob: Codable, Equatable {

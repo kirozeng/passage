@@ -3,7 +3,6 @@ import Foundation
 extension Notification.Name {
     static let mbGoDownload = Notification.Name("MusicBridgeGoDownload")
     static let mbGoImport = Notification.Name("MusicBridgeGoImport")
-    static let mbGoDecode = Notification.Name("MusicBridgeGoDecode")
     static let mbGoSettings = Notification.Name("MusicBridgeGoSettings")
 }
 
@@ -59,26 +58,4 @@ enum AudioQuality: String, CaseIterable, Identifiable {
         self == .hiRes ? "高解析度无损 · ALAC（最高 192 kHz）" : "无损 · ALAC（最高 48 kHz）"
     }
     var summary: String { self == .hiRes ? "ALAC · 最高无损" : "ALAC · 无损" }
-}
-
-struct PlaylistExport: Sendable {
-    let text: String
-    let count: Int
-    var playlist: PlaylistSelection? = nil
-}
-
-enum WorkflowStep: Int, CaseIterable, Identifiable, Hashable {
-    case source = 1
-    case migrate = 2
-    case download = 3
-
-    var id: Int { rawValue }
-
-    var title: String {
-        switch self {
-        case .source: return "读取国内播放器歌单"
-        case .migrate: return "迁移到 Apple Music"
-        case .download: return "下载 Apple Music 歌单"
-        }
-    }
 }

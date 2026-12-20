@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "MusicBridgeApp",
+    name: "Passage",
     platforms: [
         .macOS(.v14)
     ],

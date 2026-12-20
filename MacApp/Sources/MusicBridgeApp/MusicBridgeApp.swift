@@ -46,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                           backing: .buffered, defer: false)
-        window.title = "Music Bridge"
+        window.title = "Passage"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.isMovableByWindowBackground = true
@@ -68,16 +68,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func installMenus() {
         let main = NSMenu()
         let appItem = NSMenuItem()
-        let appMenu = NSMenu(title: "Music Bridge")
-        appMenu.addItem(withTitle: L.t("关于 Music Bridge", "About Music Bridge"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        let appMenu = NSMenu(title: "Passage")
+        appMenu.addItem(withTitle: L.t("关于 Passage", "About Passage"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
         let settings = NSMenuItem(title: L.t("设置…", "Settings…"), action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self; appMenu.addItem(settings)
         let logs = NSMenuItem(title: L.t("运行日志…", "Activity Log…"), action: #selector(openLogs), keyEquivalent: "l")
         logs.target = self; appMenu.addItem(logs)
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: L.t("隐藏 Music Bridge", "Hide Music Bridge"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
-        appMenu.addItem(withTitle: L.t("退出 Music Bridge", "Quit Music Bridge"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: L.t("隐藏 Passage", "Hide Passage"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: L.t("退出 Passage", "Quit Passage"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu; main.addItem(appItem)
 
         let edit = NSMenuItem(); edit.submenu = NSMenu(title: L.t("编辑", "Edit"))
@@ -93,7 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         main.addItem(windowItem)
 
         let helpItem = NSMenuItem(); helpItem.submenu = NSMenu(title: L.t("帮助", "Help"))
-        let guide = NSMenuItem(title: L.t("Music Bridge 使用说明（GitHub）", "Music Bridge Guide (GitHub)"), action: #selector(openGuide), keyEquivalent: "")
+        let guide = NSMenuItem(title: L.t("Passage 使用说明（GitHub）", "Passage Guide (GitHub)"), action: #selector(openGuide), keyEquivalent: "")
         guide.target = self; helpItem.submenu?.addItem(guide)
         main.addItem(helpItem)
         NSApp.mainMenu = main
@@ -102,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func openSettings() { app.settingsOpen = true }
     @objc private func openLogs() { app.logsOpen = true }
     @objc private func openGuide() {
-        if let url = URL(string: "https://github.com/ZexinLiu725/music-bridge") { NSWorkspace.shared.open(url) }
+        if let url = URL(string: "https://github.com/kirozeng/passage") { NSWorkspace.shared.open(url) }
     }
 
     private func resolveQuitDecision(_ shouldQuit: Bool) {

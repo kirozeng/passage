@@ -9,21 +9,7 @@ struct CatalogTrackQuery: Sendable {
     }
 }
 
-struct CatalogMatchResult: Sendable {
-    let urls: [String]
-    let matched: Int
-    let skipped: [CatalogTrackQuery]
-    let tracks: [PlaylistSong]
-    /// The source queries behind `tracks`, in the same order, so callers
-    /// can trace a matched entry back to its source-platform track.
-    let matchedQueries: [CatalogTrackQuery]
-    let reviews: [CatalogReviewCandidate]
-}
-
-/// The closest catalog candidate for a song that was not confident enough
-/// to download automatically. Kept so the skip is reviewable instead of
-/// silent: the user can see what was rejected and why, and pick it manually.
-struct CatalogReviewCandidate: Sendable {
+private struct CatalogReviewCandidate: Sendable {
     let query: CatalogTrackQuery
     let candidateTitle: String
     let candidateArtist: String
@@ -54,65 +40,12 @@ enum AppleMusicCatalogError: LocalizedError {
     }
 }
 
-/// Resolves the title/artist lines exported by GoMusic into public Apple Music
-/// song URLs. Only high-confidence matches are returned, so an ambiguous
-/// version is skipped instead of being downloaded silently.
+/// Matches local song metadata against the public Apple Music catalog.
+/// Only high-confidence matches are returned, so an ambiguous version is
+/// skipped instead of being downloaded silently.
 struct AppleMusicCatalogClient: Sendable {
     private let storefront = "cn"
     private let language = "zh-CN"
-
-    func match(
-        export: PlaylistExport,
-        progress: @escaping @MainActor (Int, Int) -> Void
-    ) async throws -> CatalogMatchResult {
-        let queries = parseQueries(export.text)
-        guard !queries.isEmpty else { throw AppleMusicCatalogError.noMatches }
-
-        let token = try await fetchDeveloperToken()
-        var urls: [String] = []
-        var tracks: [PlaylistSong] = []
-        var matchedQueries: [CatalogTrackQuery] = []
-        var skipped: [CatalogTrackQuery] = []
-        var reviews: [CatalogReviewCandidate] = []
-        // Queries are parsed from the export text in playlist order, so the
-        // selection's tracks line up index-by-index and can supply the
-        // expected duration for each query. If the counts ever disagree,
-        // duration checks simply stay off.
-        let playlistTracks = export.playlist?.tracks ?? []
-        let durationsAligned = playlistTracks.count == queries.count
-        var seen = Set<String>()
-        var lastSearchError: Error?
-        // A shared album requires the same album, not merely a similar song
-        // from a single, compilation, or another edition.
-        let requiredAlbum = export.playlist?.sourceURL.path == "/album" ? export.playlist?.name : nil
-
-        for (index, query) in queries.enumerated() {
-            try Task.checkCancellation()
-            do {
-                let expectedDuration = durationsAligned ? playlistTracks[index].durationMs : nil
-                let outcome = try await search(query: query, token: token, requiredAlbum: requiredAlbum, expectedDurationMs: expectedDuration)
-                if let match = outcome.song {
-                    let url = match.url
-                    if seen.insert(url).inserted { urls.append(url) }
-                    tracks.append(PlaylistSong(title: match.title, artist: match.artist, album: match.album))
-                    matchedQueries.append(query)
-                } else {
-                    skipped.append(query)
-                    if let review = outcome.review { reviews.append(review) }
-                }
-            } catch {
-                if Task.isCancelled || error is CancellationError { throw CancellationError() }
-                lastSearchError = error
-                skipped.append(query)
-            }
-            await progress(index + 1, queries.count)
-        }
-
-        if urls.isEmpty {
-            throw lastSearchError ?? AppleMusicCatalogError.noMatches
-        }
-        return CatalogMatchResult(urls: urls, matched: urls.count, skipped: skipped, tracks: tracks, matchedQueries: matchedQueries, reviews: reviews)
-    }
 
     /// The web player's public token for catalog search (no account involved).
     func developerToken() async throws -> String { try await fetchDeveloperToken() }
@@ -131,7 +64,7 @@ struct AppleMusicCatalogClient: Sendable {
 
     private func fetchDeveloperToken() async throws -> String {
         var homeRequest = URLRequest(url: URL(string: "https://music.apple.com/\(storefront)")!)
-        homeRequest.setValue("Music Bridge/1.0", forHTTPHeaderField: "User-Agent")
+        homeRequest.setValue("Passage/1.0", forHTTPHeaderField: "User-Agent")
         let (homeData, homeResponse) = try await URLSession.shared.data(for: homeRequest)
         guard let homeHTTP = homeResponse as? HTTPURLResponse,
               (200..<400).contains(homeHTTP.statusCode) else {
@@ -143,7 +76,7 @@ struct AppleMusicCatalogClient: Sendable {
         }
 
         var scriptRequest = URLRequest(url: URL(string: "https://music.apple.com\(scriptPath)")!)
-        scriptRequest.setValue("Music Bridge/1.0", forHTTPHeaderField: "User-Agent")
+        scriptRequest.setValue("Passage/1.0", forHTTPHeaderField: "User-Agent")
         let (scriptData, scriptResponse) = try await URLSession.shared.data(for: scriptRequest)
         guard let scriptHTTP = scriptResponse as? HTTPURLResponse,
               (200..<400).contains(scriptHTTP.statusCode),
@@ -162,8 +95,8 @@ struct AppleMusicCatalogClient: Sendable {
 
     private func search(query: CatalogTrackQuery, token: String, requiredAlbum: String?, expectedDurationMs: Int?) async throws -> SearchOutcome {
         // One phrasing often misses songs that are in the catalog: the raw
-        // NetEase title may carry version suffixes ("（国）", "(Live)") or the
-        // artist may be listed under a different name, which buries the right
+        // A source title may carry version suffixes or the artist may be
+        // listed under a different name, which buries the right
         // hit or pushes it past the result limit. Fall back to simpler terms
         // before giving up on a song; the candidate scoring in searchOnce is
         // what keeps these extra attempts honest.
@@ -204,8 +137,7 @@ struct AppleMusicCatalogClient: Sendable {
     }
 
     /// A title with its version decorations removed: parenthesised segments
-    /// and a trailing " - ..." suffix. Used only to build fallback search
-    /// terms; candidate scoring always sees the original title.
+    /// and a trailing " - ..." suffix. Used to build broader search terms.
     static func coreTitle(_ title: String) -> String {
         var text = title.replacingOccurrences(of: "\\([^)]*\\)|\\[[^]]*\\]|（[^）]*）|【[^】]*】", with: "", options: .regularExpression)
         if let dash = text.range(of: " - ") { text = String(text[..<dash.lowerBound]) }
@@ -223,7 +155,7 @@ struct AppleMusicCatalogClient: Sendable {
         var request = URLRequest(url: components.url!)
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("https://music.apple.com", forHTTPHeaderField: "Origin")
-        request.setValue("Music Bridge/1.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("Passage/1.0", forHTTPHeaderField: "User-Agent")
 
         var (data, response) = try await URLSession.shared.data(for: request)
         // Long runs (hundreds of songs) can hit the rate limit; back off and retry.
@@ -237,7 +169,7 @@ struct AppleMusicCatalogClient: Sendable {
         let candidates = envelope.results.songs?.data ?? []
         // Candidates that pass the text gates, each tagged with whether it
         // also passes the duration gate. A candidate whose duration
-        // disagrees with the NetEase original by more than 3 seconds is a
+        // disagrees with the source duration by more than 3 seconds is a
         // different cut (radio edit, extended mix, wrong recording) no
         // matter how well the text matches, so it can never be accepted
         // automatically; it is still kept as the best rejected candidate
@@ -375,19 +307,7 @@ struct AppleMusicCatalogClient: Sendable {
             .joined()
     }
 
-    private func parseQueries(_ text: String) -> [CatalogTrackQuery] {
-        text.split(whereSeparator: \.isNewline).compactMap { rawLine in
-            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !line.isEmpty else { return nil }
-            if let separator = line.range(of: " - ") {
-                let title = String(line[..<separator.lowerBound]).trimmingCharacters(in: .whitespaces)
-                let artist = String(line[separator.upperBound...]).trimmingCharacters(in: .whitespaces)
-                guard !title.isEmpty else { return nil }
-                return CatalogTrackQuery(title: title, artist: artist)
-            }
-            return CatalogTrackQuery(title: line, artist: "")
-        }
-    }
+
 }
 
 private struct CatalogSearchEnvelope: Decodable {

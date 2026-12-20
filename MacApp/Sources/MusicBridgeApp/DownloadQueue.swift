@@ -21,8 +21,7 @@ struct QueuedLink: Identifiable, Codable, Equatable {
         name = Self.name(from: link, kind: kind)
     }
 
-    /// Apple Music links carry a readable slug ("/album/abbey-road/1441164426");
-    /// other services only have ids, so the host stands in.
+    /// Apple Music links carry a readable slug ("/album/abbey-road/1441164426").
     private static func name(from url: URL, kind: Kind) -> String {
         let parts = url.pathComponents.filter { $0 != "/" }
         if url.host?.contains("apple.com") == true,
@@ -39,12 +38,7 @@ struct QueuedLink: Identifiable, Codable, Equatable {
             return L.t("Apple Music \(kind == .song ? "单曲" : kind == .album ? "专辑" : "歌单")",
                        "Apple Music \(kind == .song ? "song" : kind == .album ? "album" : "playlist")")
         }
-        switch url.host?.lowercased() ?? "" {
-        case let host where host.contains("163"): return L.t("网易云音乐", "NetEase Cloud Music")
-        case let host where host.contains("qq.com"): return L.t("QQ 音乐", "QQ Music")
-        case let host where host.contains("kugou"): return L.t("酷狗音乐", "Kugou")
-        default: return url.host ?? url.absoluteString
-        }
+        return L.t("Apple Music 链接", "Apple Music link")
     }
 
     var kindLabel: String {

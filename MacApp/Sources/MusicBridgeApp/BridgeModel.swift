@@ -1,9 +1,8 @@
 import AppKit
-import CryptoKit
 import SwiftUI
 
 enum PlaylistSource: Equatable {
-    case apple, netease, qq, kugou
+    case apple
 
     /// URL(string:) rejects link text that carries raw non-ASCII
     /// characters, which is exactly how Apple Music links for Chinese
@@ -26,9 +25,7 @@ enum PlaylistSource: Equatable {
             guard let range = Range(match.range, in: trimmed) else { continue }
             let raw = String(trimmed[range]).trimmingCharacters(in: CharacterSet(charactersIn: ".,;!?)》"))
             if let url = lenientURL(from: raw), let host = url.host?.lowercased(),
-               ["music.163.com", "163cn.tv", "music.apple.com", "itunes.apple.com",
-                "y.qq.com", "i.y.qq.com", "i2.y.qq.com",
-                "www.kugou.com", "m.kugou.com", "kugou.com"].contains(host),
+               ["music.apple.com", "itunes.apple.com"].contains(host),
                url.user == nil, url.password == nil {
                 if host == "itunes.apple.com",
                    var components = URLComponents(url: url, resolvingAgainstBaseURL: false) {
@@ -49,11 +46,6 @@ enum PlaylistSource: Equatable {
            url.pathComponents.contains(where: { $0.hasPrefix("pl.") && $0.count > 3 }) { return .apple }
         if host == "music.apple.com", isAppleSongURL(url) { return .apple }
         if host == "music.apple.com", isAppleAlbumURL(url) { return .apple }
-        if host == "music.163.com", ["playlist", "album", "song"].contains(where: { url.path.contains($0) || (url.fragment ?? "").contains($0) }) { return .netease }
-        if host == "163cn.tv" { return .netease }
-        if ["y.qq.com", "i.y.qq.com", "i2.y.qq.com"].contains(host),
-           url.path.contains("playlist") || url.path.contains("playsquare") { return .qq }
-        if host.hasSuffix("kugou.com"), url.path.contains("/special/") { return .kugou }
         return nil
     }
 
@@ -93,14 +85,6 @@ struct ReviewableSkip: Identifiable, Equatable {
     let score: Double
 }
 
-/// Which download channel a run tries first. Apple-first keeps the
-/// long-standing behaviour (catalog matching; NetEase only fills gaps).
-/// NetEase-first downloads straight from NetEase by track ID under the
-/// signed-in account's entitlements, and Apple matching fills the gaps.
-enum DownloadStrategy: String, CaseIterable, Hashable {
-    case appleFirst, neteaseFirst
-}
-
 /// Apple sign-in as reported by the local wrapper service.
 enum AppleLoginState {
     case unknown, signedIn, signedOut
@@ -126,7 +110,7 @@ final class BridgeModel: ObservableObject {
     @Published var logsExpanded = false
     @Published var reviewsExpanded = false
     @Published private(set) var reviewableSkips: [ReviewableSkip] = []
-    @Published var logs = ["Music Bridge 已就绪"]
+    @Published var logs = ["Passage 已就绪"]
     @Published private(set) var downloadHistory: [DownloadJob] = []
     @Published var device: IPodDevice?
     /// Becomes true after the first device scan, so the UI can tell "no iPod" from "not checked yet".
@@ -176,12 +160,6 @@ final class BridgeModel: ObservableObject {
     }
     @Published var checkingService = false
     @Published var connectionDetail = "尚未检查本地服务"
-    @Published private(set) var neteaseNickname: String?
-    @Published private(set) var neteaseIsVIP = false
-    @Published private(set) var neteaseQRImage: NSImage?
-    @Published private(set) var neteaseLoginPhaseText = ""
-    private var neteaseCookieHeader: String?
-    private var neteaseLoginTask: Task<Void, Never>?
     @Published var originalCover: Bool {
         didSet { preferences.set(originalCover, forKey: "originalCover") }
     }
@@ -196,30 +174,19 @@ final class BridgeModel: ObservableObject {
     /// click can never fail silently onto another page.
     @Published private(set) var appleLoginNote: String?
     /// True when the downloader or the wrapper is not in place yet;
-    /// the login surfaces then offer one-tap provisioning instead of
-    /// sending the user off to fetch files by hand.
+    /// the login surfaces explain that this source distribution needs the
+    /// external components to be installed by hand.
     @Published private(set) var componentsMissing = false
-    /// True while the components pack is being downloaded or laid down.
-    @Published private(set) var provisioning = false
-    private var provisionTask: Task<Void, Never>?
-    private var provisionProgressObservation: NSKeyValueObservation?
-    @Published var fallbackEnabled: Bool {
-        didSet { preferences.set(fallbackEnabled, forKey: "fallbackSourceEnabled") }
-    }
-    @Published var downloadStrategy: DownloadStrategy {
-        didSet { preferences.set(downloadStrategy.rawValue, forKey: "downloadStrategy") }
-    }
     @Published var quality: AudioQuality {
         didSet { preferences.set(quality.rawValue, forKey: "audioQuality") }
     }
 
     let root: URL
-    /// Fixed home for the downloadable components (downloader + wrapper):
+    /// Fixed home for manually installed components (downloader + wrapper):
     /// ~/Library/Application Support/MusicBridge. They used to live inside
     /// the project folder (root), which made setup depend on where the
     /// user happened to put the app — launched from a disk image or from
-    /// /Applications that folder is not writable, and provisioning failed
-    /// with a raw system error a beginner cannot act on. Application
+    /// /Applications that folder is not writable. Application
     /// Support is always the user's own writable directory.
     let componentsRoot: URL
     var wrapperDir: URL { componentsRoot.appendingPathComponent("work/wrapper-lite-macos", isDirectory: true) }
@@ -231,10 +198,6 @@ final class BridgeModel: ObservableObject {
     private var snapshot: [URL: FileSignature] = [:]
     private var progressMonitor: Task<Void, Never>?
     private var downloadJob: DownloadJob?
-    /// Why NetEase could not serve a track in NetEase-first mode, keyed by
-    /// track ID, so wrap-up can annotate the ledger instead of retrying a
-    /// download that cannot succeed.
-    private var neteasePrefetchNotes: [String: String] = [:]
     private var jobCurrentIndex: Int?
     private var jobBaseline: [URL: FileSignature] = [:]
     private var songWatchdog: Task<Void, Never>?
@@ -266,17 +229,14 @@ final class BridgeModel: ObservableObject {
         originalCover = preferences.object(forKey: "originalCover") as? Bool ?? true
         ipodCover256 = preferences.object(forKey: "ipodCover256") as? Bool ?? true
         appleServiceSeenReady = preferences.bool(forKey: "appleLoginConfirmed")
-        fallbackEnabled = preferences.object(forKey: "fallbackSourceEnabled") as? Bool ?? true
-        downloadStrategy = DownloadStrategy(rawValue: preferences.string(forKey: "downloadStrategy") ?? "") ?? .appleFirst
         // Default to the 48 kHz lossless tier: higher sample rates stutter on
         // the iPod Classic, so Hi-Res is an explicit choice, never the default.
         quality = AudioQuality(rawValue: preferences.string(forKey: "audioQuality") ?? "") ?? .lossless
-        neteaseCookieHeader = preferences.string(forKey: "neteaseCookieHeader")
-        neteaseNickname = preferences.string(forKey: "neteaseNickname")
-        neteaseIsVIP = (preferences.object(forKey: "neteaseVipType") as? Int ?? 0) > 0
         downloadHistory = DownloadJobStore(root: root).loadAll().prefix(30).map { $0 }
         if !usesSystemDeviceProvider {
-            selectedPlaylist = PlaylistLibrary(root: root).load()
+            if let saved = PlaylistLibrary(root: root).load(), PlaylistSource.identify(saved.sourceURL.absoluteString) == .apple {
+                selectedPlaylist = saved
+            }
             nativeTask = NativeImportTask.load(root: root)
             nativePlaybackIssue = nativeTask?.playbackIssue ?? ""
             if let selectedPlaylist { source = selectedPlaylist.sourceURL.absoluteString }
@@ -302,9 +262,6 @@ final class BridgeModel: ObservableObject {
                 Task { @MainActor in self?.requestDeviceRefresh() }
             }
         }
-        if neteaseCookieHeader != nil {
-            Task { @MainActor in await self.refreshNeteaseAccount() }
-        }
         Task { @MainActor in await self.checkService() }
         if usesSystemDeviceProvider {
             Task { @MainActor in await self.checkForAppUpdate() }
@@ -324,7 +281,7 @@ final class BridgeModel: ObservableObject {
         guard let current = UpdateChecker.currentVersion() else { return }
         let now = Date().timeIntervalSince1970
         if now - preferences.double(forKey: "lastUpdateCheckAt") < 24 * 60 * 60 { return }
-        var request = URLRequest(url: URL(string: "https://api.github.com/repos/ZexinLiu725/music-bridge/releases?per_page=10")!)
+        var request = URLRequest(url: URL(string: "https://api.github.com/repos/kirozeng/passage/releases?per_page=10")!)
         request.timeoutInterval = 15
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         guard let (data, response) = try? await URLSession.shared.data(for: request),
@@ -473,9 +430,11 @@ final class BridgeModel: ObservableObject {
                 (PlaylistLibrary(root: directory).load(), NativeImportTask.load(root: directory))
             }.value
             guard !Task.isCancelled, !shutDown, localStateRestoreToken == token else { return }
-            if source.isEmpty || source == saved.0?.sourceURL.absoluteString {
-                selectedPlaylist = saved.0
-                if let selection = saved.0 { source = selection.sourceURL.absoluteString }
+            let appleSelection = saved.0.flatMap { PlaylistSource.identify($0.sourceURL.absoluteString) == .apple ? $0 : nil }
+            if source == saved.0?.sourceURL.absoluteString, appleSelection == nil { source = "" }
+            if source.isEmpty || source == appleSelection?.sourceURL.absoluteString {
+                selectedPlaylist = appleSelection
+                if let selection = appleSelection { source = selection.sourceURL.absoluteString }
             }
             nativeTask = saved.1; nativePlaybackIssue = saved.1?.playbackIssue ?? ""
             loadingLocalState = false
@@ -486,7 +445,7 @@ final class BridgeModel: ObservableObject {
     func chooseProjectAccess() {
         guard !busy, !importing else { return }
         let panel = NSOpenPanel()
-        panel.title = "选择 Music Bridge 项目文件夹"
+        panel.title = "选择 Passage 项目文件夹"
         panel.message = "仅选择当前项目文件夹，用于读取歌单记录与下载音乐。"
         panel.prompt = "读取此项目"
         panel.canChooseFiles = false; panel.canChooseDirectories = true; panel.allowsMultipleSelection = false
@@ -612,107 +571,6 @@ final class BridgeModel: ObservableObject {
         else if detail.contains("播放列表") { percent = 95 }
     }
 
-    // MARK: NetEase account
-
-    func startNeteaseLogin() {
-        guard !shutDown else { return }
-        neteaseLoginTask?.cancel()
-        neteaseLoginPhaseText = "正在生成二维码…"
-        neteaseLoginTask = Task { [weak self] in
-            guard let self else { return }
-            do {
-                let client = NeteaseAccountClient()
-                let qr = try await client.createLoginQR()
-                guard !Task.isCancelled, !shutDown else { return }
-                neteaseQRImage = qr.image
-                neteaseLoginPhaseText = "请用网易云音乐 App 扫码登录"
-                var confirmedPolls = 0
-                var lastPollDebug = ""
-                for _ in 0..<110 {
-                    try await Task.sleep(nanoseconds: 2_500_000_000)
-                    guard !Task.isCancelled, !shutDown else { return }
-                    let poll = await client.pollLogin(key: qr.key)
-                    if poll.debug != lastPollDebug {
-                        lastPollDebug = poll.debug
-                        log("网易云登录\(poll.debug)")
-                    }
-                    switch poll.result {
-                    case .waiting:
-                        continue
-                    case .scanned:
-                        neteaseLoginPhaseText = "已扫码，请在手机上确认登录"
-                    case .confirmed:
-                        confirmedPolls += 1
-                        neteaseLoginPhaseText = "已在手机确认，正在完成登录…"
-                        if confirmedPolls >= 4 {
-                            neteaseQRImage = nil
-                            neteaseLoginPhaseText = ""
-                            log("手机已确认，但网易云没有把登录会话发回来；请取消后重新扫码。若反复出现，把这条日志告诉小包包。")
-                            return
-                        }
-                    case .expired:
-                        neteaseQRImage = nil
-                        neteaseLoginPhaseText = ""
-                        log("网易云登录二维码已过期，请重新点扫码登录。")
-                        return
-                    case .blocked(let message):
-                        neteaseQRImage = nil
-                        neteaseLoginPhaseText = ""
-                        log("网易云登录被风控拦截：\(message)。可以先在这台 Mac 的浏览器里登录一次 music.163.com 再回来扫码，或稍后再试。")
-                        return
-                    case .success(let cookie):
-                        neteaseCookieHeader = cookie
-                        preferences.set(cookie, forKey: "neteaseCookieHeader")
-                        neteaseQRImage = nil
-                        neteaseLoginPhaseText = ""
-                        await refreshNeteaseAccount()
-                        return
-                    }
-                }
-                neteaseQRImage = nil
-                neteaseLoginPhaseText = ""
-                log("网易云登录超时，请重试。")
-            } catch {
-                if error is CancellationError { return }
-                guard !Task.isCancelled, !shutDown else { return }
-                neteaseQRImage = nil
-                neteaseLoginPhaseText = ""
-                log("网易云登录失败：\(error.localizedDescription)")
-            }
-        }
-    }
-
-    func cancelNeteaseLogin() {
-        neteaseLoginTask?.cancel()
-        neteaseQRImage = nil
-        neteaseLoginPhaseText = ""
-    }
-
-    func logoutNetease() {
-        cancelNeteaseLogin()
-        neteaseCookieHeader = nil
-        neteaseNickname = nil
-        neteaseIsVIP = false
-        preferences.removeObject(forKey: "neteaseCookieHeader")
-        preferences.removeObject(forKey: "neteaseNickname")
-        preferences.removeObject(forKey: "neteaseVipType")
-        log("已退出网易云登录。")
-    }
-
-    func refreshNeteaseAccount() async {
-        guard let cookie = neteaseCookieHeader, !cookie.isEmpty else { return }
-        do {
-            let profile = try await NeteaseAccountClient().fetchProfile(cookieHeader: cookie)
-            neteaseNickname = profile.nickname
-            neteaseIsVIP = profile.isVIP
-            preferences.set(profile.nickname, forKey: "neteaseNickname")
-            preferences.set(profile.vipType, forKey: "neteaseVipType")
-            log("网易云已登录：\(profile.nickname)（\(profile.isVIP ? "黑胶 VIP" : "普通账号")）；网易云通道将按此账号权益取流。")
-        } catch {
-            log("网易云登录状态校验失败（登录可能已过期）：\(error.localizedDescription)")
-        }
-    }
-
     func checkService() async {
         guard !checkingService, !shutDown else { return }
         checkingService = true
@@ -732,7 +590,7 @@ final class BridgeModel: ObservableObject {
             connectionDetail = "组件缺失：\(missing.joined(separator: "、"))"
             if appleLoginNote == nil,
                !files.fileExists(atPath: wrapperDir.appendingPathComponent("login-local.sh").path) {
-                appleLoginNote = "没找到登录组件：先到设置页点「一键备齐组件」，等它装好再回来点登录。"
+                appleLoginNote = "没找到登录组件：本仓库没有可用的自动安装包，请按 README 手动安装 amdl 和 wrapper-lite。"
             }
             return
         }
@@ -779,7 +637,7 @@ final class BridgeModel: ObservableObject {
             connectionDetail = "服务尚未启动；点击开始后自动启动"
             if appleLoginNote == nil,
                !FileManager.default.fileExists(atPath: wrapperDir.appendingPathComponent("login-local.sh").path) {
-                appleLoginNote = "没找到登录组件：先到设置页点「一键备齐组件」，等它装好再回来点登录。"
+                appleLoginNote = "没找到登录组件：本仓库没有可用的自动安装包，请按 README 手动安装 amdl 和 wrapper-lite。"
             }
         }
     }
@@ -823,13 +681,13 @@ final class BridgeModel: ObservableObject {
     /// until the fresh login reports ready.
     func openAppleLogin() {
         guard FileManager.default.isExecutableFile(atPath: wrapperDir.appendingPathComponent("wrapper-lite-qemu").path) else {
-            appleLoginNote = "没找到登录组件：先到设置页点「一键备齐组件」，等它装好再回来点登录。"
-            fail("找不到登录脚本", "登录组件还没装好：先到设置页点「一键备齐组件」。")
+            appleLoginNote = "没找到登录组件：本仓库没有可用的自动安装包，请按 README 手动安装 amdl 和 wrapper-lite。"
+            fail("找不到登录脚本", "请按 README 手动安装 amdl 和 wrapper-lite，然后重新检查组件。")
             return
         }
         guard dataDiskValid() else {
-            appleLoginNote = "登录数据盘还没备好：先到设置页点「一键备齐组件」，等它装好再回来点登录。"
-            fail("登录数据盘还没备好", "先到设置页点「一键备齐组件」，装好后回来点登录。")
+            appleLoginNote = "登录数据盘还没备好：请按 README 配置 wrapper-lite 的 ext4 data.img。"
+            fail("登录数据盘还没备好", "请按 README 配置 wrapper-lite 的 ext4 data.img，然后重新检查组件。")
             return
         }
         stopAppleServiceForLogin()
@@ -853,7 +711,7 @@ final class BridgeModel: ObservableObject {
         unset apple_password
         echo ""
         echo "登录过程已结束。上面出现「login successful」就是成功；出现「login failed」「auth error」或「2FA code timeout」则没有成功。"
-        echo "回到 Music Bridge 看 Apple 账号状态：显示「已登录」才能下载。"
+        echo "回到 Passage 看 Apple 账号状态：显示「已登录」才能下载。"
         read -k1 "?按任意键关闭这个窗口…"
         """
         do {
@@ -938,13 +796,8 @@ final class BridgeModel: ObservableObject {
         }
     }
 
-    /// Downloads the pristine components pack (downloader + wrapper,
-    /// no login state) from the project's GitHub release and lays it
-    /// down where the rest of the app expects it, so a fresh install
-    /// needs no manual file hunting. The pack's SHA-256 is pinned in
-    /// the source; a mismatch aborts before anything is moved. An
-    /// existing login state (qemu/data.img) is preserved across a
-    /// re-provision.
+    /// Legacy component layouts are copied into the fixed Application
+    /// Support directory. No component archive is downloaded by this fork.
     /// One-time relocation of components installed by older builds,
     /// which kept them inside the project folder. Copies — never moves —
     /// the downloader and the wrapper (including the login state in
@@ -968,191 +821,15 @@ final class BridgeModel: ObservableObject {
             if needWrapper { try fm.copyItem(at: legacyWrapper, to: wrapperDir) }
             log("已把下载组件搬到固定位置（个人文件夹里的 Library/Application Support/MusicBridge），旧位置的原件保留未动。")
         } catch {
-            log("组件搬迁没成功（可以到设置页重新点「一键备齐组件」）：\(error.localizedDescription)")
+            log("组件搬迁没成功：请按 README 检查手动安装的文件。\(error.localizedDescription)")
         }
-    }
-
-    func provisionComponents() {
-        guard !provisioning else { return }
-        // Components live in a fixed folder under Application Support
-        // (see componentsRoot), so setup no longer depends on where the
-        // app itself was put. Make sure the folder exists before the
-        // download starts; if even that fails, something is deeply off
-        // with the home directory — say so in plain words.
-        do {
-            try FileManager.default.createDirectory(at: componentsRoot.appendingPathComponent("work", isDirectory: true), withIntermediateDirectories: true)
-        } catch {
-            appleLoginNote = "组件文件夹建不出来：\(error.localizedDescription)。把这行字截图发给作者看看。"
-            log("一键备齐组件已取消：组件文件夹创建失败。")
-            return
-        }
-        provisioning = true
-        appleLoginNote = "正在下载组件包…"
-        provisionTask?.cancel()
-        provisionTask = Task { [weak self] in
-            guard let self else { return }
-            do {
-                try await self.downloadAndInstallComponents()
-                self.provisioning = false
-                self.appleLoginNote = "组件已备齐，现在点「登录 Apple 账号」就能登录了。"
-                self.log("组件包已下载并安装完成。")
-                await self.checkService()
-            } catch {
-                self.provisioning = false
-                self.appleLoginNote = "组件没能备齐：\(error.localizedDescription)。检查网络后再点一次「一键备齐组件」。"
-                self.log("组件安装失败：\(error.localizedDescription)")
-            }
-        }
-    }
-
-    private func downloadAndInstallComponents() async throws {
-        let packURL = URL(string: "https://github.com/ZexinLiu725/music-bridge/releases/download/components-5/music-bridge-components.zip")!
-        let expectedSHA256 = "d0e64736e0c457bbbd6aca0371b23664ba54a00042cc79fdcf80321e29310186"
-        let fm = FileManager.default
-        let staging = fm.temporaryDirectory.appendingPathComponent("music-bridge-components-\(UUID().uuidString)", isDirectory: true)
-        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: staging) }
-        let zipURL = staging.appendingPathComponent("components.zip")
-        let (downloaded, response) = try await downloadPackWithProgress(from: packURL)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            throw NSError(domain: "MusicBridge", code: 1, userInfo: [NSLocalizedDescriptionKey: "组件包下载失败（服务器没有返回文件）"])
-        }
-        try fm.moveItem(at: downloaded, to: zipURL)
-        appleLoginNote = "组件包下载完成，正在校验安装…"
-        if !expectedSHA256.isEmpty, expectedSHA256 != "COMPONENTS_SHA256_PLACEHOLDER" {
-            let digest = try sha256Hex(of: zipURL)
-            guard digest == expectedSHA256 else {
-                throw NSError(domain: "MusicBridge", code: 2, userInfo: [NSLocalizedDescriptionKey: "组件包校验不通过，已放弃安装"])
-            }
-        }
-        let extracted = staging.appendingPathComponent("extracted", isDirectory: true)
-        try fm.createDirectory(at: extracted, withIntermediateDirectories: true)
-        let ditto = Process()
-        ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        ditto.arguments = ["-x", "-k", zipURL.path, extracted.path]
-        try ditto.run()
-        ditto.waitUntilExit()
-        guard ditto.terminationStatus == 0 else {
-            throw NSError(domain: "MusicBridge", code: 3, userInfo: [NSLocalizedDescriptionKey: "组件包解压失败"])
-        }
-        let packedAmdl = extracted.appendingPathComponent("amdl")
-        let packedDylib = extracted.appendingPathComponent("libtemari.dylib")
-        let packedWrapper = extracted.appendingPathComponent("wrapper-lite-macos")
-        guard fm.fileExists(atPath: packedAmdl.path), fm.fileExists(atPath: packedDylib.path), fm.fileExists(atPath: packedWrapper.path) else {
-            throw NSError(domain: "MusicBridge", code: 4, userInfo: [NSLocalizedDescriptionKey: "组件包内容不完整"])
-        }
-        let targetAmdl = componentsRoot.appendingPathComponent("amdl")
-        if fm.fileExists(atPath: targetAmdl.path) { try fm.removeItem(at: targetAmdl) }
-        try fm.copyItem(at: packedAmdl, to: targetAmdl)
-        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: targetAmdl.path)
-        // The downloader loads its decryption library from beside its
-        // own executable; without this copy the pack's library never
-        // reaches the components folder and every Apple download dies
-        // with a Temari library error on any machine but the builder's.
-        let targetDylib = componentsRoot.appendingPathComponent("libtemari.dylib")
-        if fm.fileExists(atPath: targetDylib.path) { try fm.removeItem(at: targetDylib) }
-        try fm.copyItem(at: packedDylib, to: targetDylib)
-        let workDir = componentsRoot.appendingPathComponent("work", isDirectory: true)
-        try fm.createDirectory(at: workDir, withIntermediateDirectories: true)
-        let targetWrapper = workDir.appendingPathComponent("wrapper-lite-macos", isDirectory: true)
-        let savedData = staging.appendingPathComponent("saved-data", isDirectory: true)
-        try fm.createDirectory(at: savedData, withIntermediateDirectories: true)
-        let liveData = targetWrapper.appendingPathComponent("qemu/data.img")
-        let liveDataPrev = targetWrapper.appendingPathComponent("qemu/data.img.previous")
-        // Only a disk the guest can actually mount (ext4) counts as
-        // login state worth preserving; an unformatted placeholder
-        // holds nothing and is replaced below.
-        let hadData = isExt4Disk(at: liveData)
-        if hadData { try fm.copyItem(at: liveData, to: savedData.appendingPathComponent("data.img")) }
-        if fm.fileExists(atPath: liveDataPrev.path) { try? fm.copyItem(at: liveDataPrev, to: savedData.appendingPathComponent("data.img.previous")) }
-        if fm.fileExists(atPath: targetWrapper.path) { try fm.removeItem(at: targetWrapper) }
-        try fm.copyItem(at: packedWrapper, to: targetWrapper)
-        if hadData {
-            let qemuDir = targetWrapper.appendingPathComponent("qemu", isDirectory: true)
-            try fm.copyItem(at: savedData.appendingPathComponent("data.img"), to: qemuDir.appendingPathComponent("data.img"))
-            let prev = savedData.appendingPathComponent("data.img.previous")
-            if fm.fileExists(atPath: prev.path) { try? fm.copyItem(at: prev, to: qemuDir.appendingPathComponent("data.img.previous")) }
-        } else {
-            // The pack deliberately ships without a data disk (the
-            // disk is what holds the login state), so a fresh install
-            // has none and the login VM dies with "No such file or
-            // directory". A plain empty file is not enough either:
-            // the guest mounts the disk as ext4, so an unformatted
-            // disk fails the mount and the login evaporates when
-            // the login VM exits. Install the project's blank ext4
-            // disk image instead — formatted, with no account on it.
-            let diskURL = URL(string: "https://github.com/ZexinLiu725/music-bridge/releases/download/data-disk-1/data-blank-ext4.img")!
-            let expectedDiskSHA256 = "e0dae2a6949cf215aec143a896fc9dcb3b6c6c923f68327056f6799b2fcc9abb"
-            appleLoginNote = "组件已装好，正在下载空白登录数据盘…"
-            let (diskDownloaded, diskResponse) = try await URLSession.shared.download(from: diskURL)
-            guard (diskResponse as? HTTPURLResponse)?.statusCode == 200 else {
-                throw NSError(domain: "MusicBridge", code: 6, userInfo: [NSLocalizedDescriptionKey: "空白登录数据盘下载失败（服务器没有返回文件）"])
-            }
-            let diskDigest = try sha256Hex(of: diskDownloaded)
-            guard diskDigest == expectedDiskSHA256 else {
-                throw NSError(domain: "MusicBridge", code: 7, userInfo: [NSLocalizedDescriptionKey: "空白登录数据盘校验不通过，已放弃安装"])
-            }
-            let qemuDir = targetWrapper.appendingPathComponent("qemu", isDirectory: true)
-            try fm.createDirectory(at: qemuDir, withIntermediateDirectories: true)
-            let blank = qemuDir.appendingPathComponent("data.img")
-            if fm.fileExists(atPath: blank.path) { try fm.removeItem(at: blank) }
-            try fm.moveItem(at: diskDownloaded, to: blank)
-        }
-    }
-
-    /// Downloads the component pack while reporting progress into the
-    /// login note. The pack is about 100 MB and the plain status text
-    /// used to sit at "正在下载组件包…" for the whole transfer, which
-    /// on a slow connection looks exactly like a hang.
-    private func downloadPackWithProgress(from url: URL) async throws -> (URL, URLResponse) {
-        try await withCheckedThrowingContinuation { continuation in
-            let task = URLSession.shared.downloadTask(with: url) { location, response, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                    return
-                }
-                guard let location, let response else {
-                    continuation.resume(throwing: NSError(domain: "MusicBridge", code: 5, userInfo: [NSLocalizedDescriptionKey: "组件包下载失败（服务器没有返回文件）"]))
-                    return
-                }
-                // Completion-handler downloads are deleted when the
-                // handler returns, so move the file out first.
-                let kept = FileManager.default.temporaryDirectory.appendingPathComponent("music-bridge-pack-\(UUID().uuidString).zip")
-                do {
-                    try FileManager.default.moveItem(at: location, to: kept)
-                    continuation.resume(returning: (kept, response))
-                } catch {
-                    continuation.resume(throwing: error)
-                }
-            }
-            let observation = task.progress.observe(\.fractionCompleted, options: [.new]) { [weak self] progress, _ in
-                let percent = Int(progress.fractionCompleted * 100)
-                Task { @MainActor [weak self] in
-                    guard let self, self.provisioning,
-                          self.appleLoginNote?.hasPrefix("正在下载组件包") == true else { return }
-                    self.appleLoginNote = "正在下载组件包… \(percent)%"
-                }
-            }
-            provisionProgressObservation = observation
-            task.resume()
-        }
-    }
-
-    private func sha256Hex(of file: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: file)
-        defer { try? handle.close() }
-        var hasher = SHA256()
-        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
-            hasher.update(data: chunk)
-        }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     func startOrStop() {
         guard !importing, !loadingLocalState, !shutDown else { return }
         if busy { stop(); return }
-        guard let platform = PlaylistSource.identify(source) else {
-            fail("链接暂不识别", "可粘贴网易云、QQ 音乐、酷狗歌单链接、网易云专辑链接，以及网易云和 Apple Music 的单曲链接、Apple Music 专辑与公开歌单链接。")
+        guard PlaylistSource.identify(source) == .apple else {
+            fail("链接暂不识别", "请粘贴 Apple Music 的单曲、专辑或公开歌单链接。")
             return
         }
         busy = true; failed = false; percent = 0; completed = 0; skipped = 0; queue = nil
@@ -1163,123 +840,17 @@ final class BridgeModel: ObservableObject {
         pendingPlaylist = nil
         downloadIssue = nil
         downloadJob = nil
-        neteasePrefetchNotes = [:]
         jobCurrentIndex = nil
         phase = "正在准备"; taskTitle = "正在读取歌单"; taskDetail = "准备下载，完成后由你决定何时导入"
         workflow = Task { [self] in
             do {
-                var earlySnapshotTaken = false
-                if platform != .apple {
-                    let export = try await GoMusicClient().exportPlaylist(url: text)
-                    try Task.checkCancellation()
-                    guard session == generation else { return }
-                    guard let resolvedSelection = export.playlist else { throw PlaylistLibraryError.invalidPlaylist }
-                    source = resolvedSelection.sourceURL.absoluteString
-                    queue = export.count; phase = "正在匹配"; taskTitle = "正在匹配 Apple Music"
-                    if var resumed = DownloadJobStore(root: root).load(id: resolvedSelection.id), resumed.finishedAt == nil {
-                        // Pick up an interrupted job for this playlist: songs
-                        // already on disk stay downloaded, the rest go back to
-                        // pending (bounded by the attempt cap) and catalog
-                        // matching is not repeated.
-                        var pendingCount = 0
-                        for index in resumed.entries.indices {
-                            switch resumed.entries[index].state {
-                            case .downloading:
-                                resumed.entries[index].state = .pending; pendingCount += 1
-                            case .failed, .timedOut:
-                                if resumed.entries[index].attempts < 3 {
-                                    resumed.entries[index].state = .pending; pendingCount += 1
-                                }
-                            case .pending:
-                                pendingCount += 1
-                            case .downloaded, .skipped:
-                                break
-                            }
-                        }
-                        if pendingCount > 0 {
-                            downloadJob = resumed
-                            pendingPlaylist = export.playlist
-                            pendingPlaylist?.tracks = resumed.entries
-                                .filter { $0.url != nil }
-                                .map { PlaylistSong(title: $0.title, artist: $0.artist, album: $0.album) }
-                            skipped = resumed.entries.filter { $0.state == .skipped }.count
-                            queue = resumed.entries.filter { $0.url != nil }.count
-                            let doneCount = resumed.entries.filter { $0.state == .downloaded }.count
-                            persistJob()
-                            refreshReviewable()
-                            log("恢复未完成的下载任务：已完成 \(doneCount) 首，继续剩余 \(pendingCount) 首。")
-                        }
-                    }
-                    if downloadJob == nil {
-                        let result = try await AppleMusicCatalogClient().match(export: export) { [weak self] current, total in
-                            guard let self, self.generation == session else { return }
-                            self.taskDetail = "正在匹配 · \(current) / \(total)"
-                        }
-                        try Task.checkCancellation()
-                        guard session == generation else { return }
-                        skipped = result.skipped.count
-                        pendingPlaylist = export.playlist
-                        pendingPlaylist?.tracks = result.tracks
-                        if !result.skipped.isEmpty { log("跳过 \(result.skipped.count) 首未确认版本的歌曲。") }
-                        var entries = zip(result.tracks, result.urls).enumerated().map { offset, pair in
-                            // Trace the matched entry back to its source track
-                            // via the query that produced it, so the entry
-                            // keeps the source-platform ID for direct fetch.
-                            let query = offset < result.matchedQueries.count ? result.matchedQueries[offset] : nil
-                            let sourceTrack = query.flatMap { q in
-                                resolvedSelection.tracks.first { $0.title == q.title && $0.artist == q.artist }
-                                    ?? resolvedSelection.tracks.first { $0.title == q.title }
-                            }
-                            return DownloadJobEntry(title: pair.0.title, artist: pair.0.artist, album: pair.0.album, url: pair.1, state: .pending,
-                                                    neteaseID: sourceTrack?.neteaseID, platformID: pair.0.platformID)
-                        }
-                        entries += result.skipped.map { query in
-                            let review = result.reviews.first { $0.query.title == query.title && $0.query.artist == query.artist }
-                            let sourceTrack = resolvedSelection.tracks.first { $0.title == query.title && $0.artist == query.artist }
-                                ?? resolvedSelection.tracks.first { $0.title == query.title }
-                            return DownloadJobEntry(title: query.title, artist: query.artist, state: .skipped,
-                                                    detail: review.map { "未确认版本（\($0.reason)）" } ?? "匹配阶段未确认版本",
-                                                    review: review.map {
-                                                        DownloadJobReview(title: $0.candidateTitle, artist: $0.candidateArtist,
-                                                                          album: $0.candidateAlbum, url: $0.candidateURL,
-                                                                          durationMs: $0.candidateDurationMs, score: $0.score,
-                                                                          reason: $0.reason)
-                                                    },
-                                                    neteaseID: sourceTrack?.neteaseID, platformID: sourceTrack?.platformID)
-                        }
-                        downloadJob = DownloadJob(id: resolvedSelection.id, name: resolvedSelection.name,
-                                                  sourceURL: text, createdAt: Date(), updatedAt: Date(), entries: entries)
-                        queue = result.urls.count
-                        persistJob()
-                        refreshReviewable()
-                        if downloadStrategy == .neteaseFirst {
-                            if platform == .netease, neteaseCookieHeader != nil {
-                                // Snapshot before fetching: wrap-up diffs the
-                                // folder against this baseline, so anything
-                                // fetched now must postdate it to be counted.
-                                let fetchService = importer
-                                let fetchDirectory = root
-                                let earlyScan = Task.detached(priority: .utility) { fetchService.snapshotAudioFiles(in: fetchDirectory) }
-                                let earlyFiles = await withTaskCancellationHandler(operation: { await earlyScan.value }, onCancel: { earlyScan.cancel() })
-                                try Task.checkCancellation()
-                                guard session == generation else { return }
-                                snapshot = earlyFiles
-                                earlySnapshotTaken = true
-                                await prefetchNetease(session: session, selection: resolvedSelection)
-                            } else {
-                                log(platform == .netease ? "网易云优先未生效：尚未登录网易云，本次按 Apple 优先下载。" : "网易云优先仅对网易云歌单生效，本次按 Apple 优先下载。")
-                            }
-                        }
-                    }
-                } else {
-                    let isSong = PlaylistSource.isAppleSongURL(link)
-                    let isAlbum = PlaylistSource.isAppleAlbumURL(link)
-                    downloadJob = DownloadJob(id: "apple-\(UUID().uuidString)", name: isSong ? "Apple Music 单曲" : (isAlbum ? "Apple Music 专辑" : "Apple Music 歌单"),
-                                              sourceURL: text, createdAt: Date(), updatedAt: Date(),
-                                              entries: [DownloadJobEntry(title: isSong ? "单曲" : (isAlbum ? "专辑" : "歌单"), artist: "", url: text, state: .pending)])
-                    queue = 1
-                    persistJob()
-                }
+                let isSong = PlaylistSource.isAppleSongURL(link)
+                let isAlbum = PlaylistSource.isAppleAlbumURL(link)
+                downloadJob = DownloadJob(id: "apple-\(UUID().uuidString)", name: isSong ? "Apple Music 单曲" : (isAlbum ? "Apple Music 专辑" : "Apple Music 歌单"),
+                                          sourceURL: text, createdAt: Date(), updatedAt: Date(),
+                                          entries: [DownloadJobEntry(title: isSong ? "单曲" : (isAlbum ? "专辑" : "歌单"), artist: "", url: text, state: .pending)])
+                queue = 1
+                persistJob()
                 try Task.checkCancellation()
                 guard session == generation else { return }
                 try applyDownloadSettings()
@@ -1289,7 +860,7 @@ final class BridgeModel: ObservableObject {
                 let files = await withTaskCancellationHandler(operation: { await scan.value }, onCancel: { scan.cancel() })
                 try Task.checkCancellation()
                 guard session == generation else { return }
-                if !earlySnapshotTaken { snapshot = files }
+                snapshot = files
                 phase = "正在连接"; taskTitle = "正在准备下载"
                 taskDetail = "正在检查本地下载服务和登录状态"
                 log("正在准备本地下载服务。")
@@ -1324,7 +895,7 @@ final class BridgeModel: ObservableObject {
     func retryFailedDownload(jobID: String, entryIndex: Int? = nil) {
         guard !busy, !importing, !loadingLocalState, !shutDown,
               var job = DownloadJobStore(root: root).load(id: jobID),
-              !job.sourceURL.isEmpty else { return }
+              !job.sourceURL.isEmpty, PlaylistSource.identify(job.sourceURL) == .apple else { return }
         let retryable = job.entries.indices.filter { index in
             if let entryIndex { return index == entryIndex }
             return job.entries[index].state == .failed || job.entries[index].state == .timedOut
@@ -1709,47 +1280,6 @@ proxy: ""
         }
     }
 
-    /// NetEase-first runs: fetch every entry that carries a NetEase ID
-    /// straight from NetEase before the Apple queue starts. Successes flip
-    /// to downloaded with the source tagged, so the per-song queue skips
-    /// them and wrap-up reconciliation treats the files like any other
-    /// download. Failures keep their Apple route; the reason is remembered
-    /// so wrap-up can annotate the ledger (e.g. 需要黑胶 VIP) instead of
-    /// retrying a download that cannot succeed.
-    private func prefetchNetease(session: UUID, selection: PlaylistSelection) async {
-        guard var job = downloadJob,
-              let folderName = DownloaderRunner.sanitizedBatchFolder(selection.name) else { return }
-        let targets = job.entries.indices.filter { job.entries[$0].neteaseID != nil }
-        guard !targets.isEmpty else { return }
-        let folder = MusicFolder.downloads(root: root).appendingPathComponent(folderName)
-        let client = FallbackSourceClient(cookieHeader: neteaseCookieHeader)
-        phase = "正在从网易云直下"
-        var fetchedCount = 0
-        for (offset, index) in targets.enumerated() {
-            guard session == generation, !Task.isCancelled, !shutDown else { return }
-            guard let neteaseID = job.entries[index].neteaseID else { continue }
-            taskDetail = "网易云直下 · \(offset + 1) / \(targets.count)：\(job.entries[index].title)"
-            do {
-                let fetched = try await client.fetch(neteaseID: neteaseID, title: job.entries[index].title, artist: job.entries[index].artist, into: folder)
-                job.entries[index].state = .downloaded
-                job.entries[index].source = "netease"
-                job.entries[index].detail = fetched.format == "flac" ? "网易云直下 · 无损 FLAC" : "网易云直下" + (fetched.bitrateKbps.map { " · 约 \($0) kbps" } ?? "")
-                fetchedCount += 1
-            } catch {
-                neteasePrefetchNotes[neteaseID] = await client.unavailabilityNote(neteaseID: neteaseID)
-            }
-        }
-        job.updatedAt = Date()
-        downloadJob = job
-        persistJob()
-        skipped = job.entries.filter { $0.state == .skipped }.count
-        refreshReviewable()
-        log("网易云优先：直下成功 \(fetchedCount) / \(targets.count) 首，其余走 Apple 匹配补缺。")
-    }
-
-    /// Runs once when the per-song queue drains: save the selection, verify
-    /// local matches, renumber, then close out the job ledger with its
-    /// end-of-run report.
     private func wrapUpDownload() {
         guard busy else { return }
         if isUpgradeJob { finishUpgradeDownload(); return }
@@ -1761,66 +1291,6 @@ proxy: ""
         let previous = snapshot
         phase = "正在核对文件"
         workflow = Task {
-            // Fallback pass: songs the Apple matcher skipped get one attempt
-            // straight from NetEase by their exact track ID before the file
-            // reconciliation below, so anything fetched lands in the same
-            // batch folder and flows through numbering and health checks
-            // like a normal download. The ledger tags the source.
-            if fallbackEnabled, var job = downloadJob, let selection = pendingPlaylist,
-               let folderName = DownloaderRunner.sanitizedBatchFolder(selection.name) {
-                let skippedIndices = job.entries.indices.filter { job.entries[$0].state == .skipped && job.entries[$0].neteaseID != nil }
-                if !skippedIndices.isEmpty {
-                    phase = "正在尝试备用源"
-                    let folder = MusicFolder.downloads(root: directory).appendingPathComponent(folderName)
-                    let client = FallbackSourceClient(cookieHeader: self.neteaseCookieHeader)
-                    var fetchedCount = 0
-                    var annotatedCount = 0
-                    for index in skippedIndices {
-                        guard !Task.isCancelled, session == generation, !shutDown else { return }
-                        let entry = job.entries[index]
-                        guard let neteaseID = entry.neteaseID else { continue }
-                        // A NetEase-first run already learned why this track
-                        // cannot be fetched; record that in the ledger
-                        // instead of asking again.
-                        if let note = neteasePrefetchNotes[neteaseID] {
-                            job.entries[index].detail = note
-                            annotatedCount += 1
-                            continue
-                        }
-                        do {
-                            let fetched = try await client.fetch(neteaseID: neteaseID, title: entry.title, artist: entry.artist, into: folder)
-                            job.entries[index].state = .downloaded
-                            job.entries[index].source = "netease"
-                            job.entries[index].detail = fetched.format == "flac" ? "网易云直下 · 无损 FLAC" : "网易云直下" + (fetched.bitrateKbps.map { " · 约 \($0) kbps" } ?? "")
-                            fetchedCount += 1
-                            log("备用源补下：《\(entry.title)》· \(entry.artist)（网易云直下，来源已记录）")
-                        } catch {
-                            // The ledger, not just the log, must say why the
-                            // song is missing — above all when the honest
-                            // answer is "needs 黑胶 VIP".
-                            if let fallbackError = error as? FallbackSourceClient.FallbackError {
-                                switch fallbackError {
-                                case .noStream:
-                                    job.entries[index].detail = await client.unavailabilityNote(neteaseID: neteaseID)
-                                case .emptyDownload:
-                                    job.entries[index].detail = "网易云返回的文件不完整"
-                                }
-                            } else {
-                                job.entries[index].detail = "网易云下载失败：\(error.localizedDescription)"
-                            }
-                            annotatedCount += 1
-                            log("备用源未下到：《\(entry.title)》· \(entry.artist)：\(error.localizedDescription)")
-                        }
-                    }
-                    if fetchedCount > 0 || annotatedCount > 0 {
-                        job.updatedAt = Date()
-                        downloadJob = job
-                        persistJob()
-                        refreshReviewable()
-                    }
-                    phase = "正在核对文件"
-                }
-            }
             let scan = Task.detached(priority: .utility) { service.changedAudioFiles(in: directory, comparedTo: previous) }
             let changed = await withTaskCancellationHandler(operation: { await scan.value }, onCancel: { scan.cancel() })
             guard !Task.isCancelled, session == generation, !shutDown else { return }
@@ -1904,11 +1374,9 @@ proxy: ""
                 let names = { (state: DownloadJobEntryState) -> [String] in
                     job.entries.filter { $0.state == state }.map { $0.artist.isEmpty ? $0.title : "\($0.title) · \($0.artist)" }
                 }
-                let fallbackNames = job.entries.filter { $0.state == .downloaded && $0.source == "netease" }
-                    .map { $0.artist.isEmpty ? $0.title : "\($0.title) · \($0.artist)" }
                 let report = DownloadJobReport(generatedAt: Date(), downloaded: names(.downloaded),
                                                skipped: names(.skipped), failed: names(.failed), timedOut: names(.timedOut),
-                                               warnings: healthWarnings, fallbackDownloads: fallbackNames)
+                                               warnings: healthWarnings)
                 job.report = report
                 downloadJob = job
                 persistJob()
@@ -1921,7 +1389,6 @@ proxy: ""
                 if !skippedLines.isEmpty { log("跳过 \(skippedLines.count) 首：\(skippedLines.joined(separator: "；"))") }
                 if !report.failed.isEmpty { log("失败 \(report.failed.count) 首：\(report.failed.joined(separator: "；"))") }
                 if !report.timedOut.isEmpty { log("超时跳过 \(report.timedOut.count) 首：\(report.timedOut.joined(separator: "；"))") }
-                if !report.fallbackDownloads.isEmpty { log("其中备用源（网易云）补下 \(report.fallbackDownloads.count) 首：\(report.fallbackDownloads.joined(separator: "；"))") }
             }
             refreshDevice()
         }
@@ -1951,7 +1418,7 @@ proxy: ""
         downloadJob = DownloadJob(id: Self.upgradeJobID, name: "iPod 音质升级", sourceURL: "", createdAt: now, updatedAt: now, entries: entries)
         persistJob()
         refreshReviewable()
-        pendingPlaylist = nil; downloadIssue = nil; neteasePrefetchNotes = [:]; jobCurrentIndex = nil
+        pendingPlaylist = nil; downloadIssue = nil; jobCurrentIndex = nil
         busy = true; failed = false; percent = 0; completed = 0; skipped = 0; queue = entries.count
         generation = UUID()
         let session = generation
@@ -2048,136 +1515,6 @@ proxy: ""
         }
     }
 
-    /// Stage 5c: decode .ncm files the user already downloaded with
-    /// the official NetEase client. Decoding is purely local; results
-    /// land in the "NCM 导入" folder, and in Rockbox mode they go
-    /// straight into the standard import preview from there.
-    func importNCM() {
-        guard !busy, !importing, !loadingLocalState, !shutDown else { return }
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = true
-        panel.prompt = "解码"
-        panel.message = "选择官方客户端下载的 .ncm 文件或所在文件夹"
-        guard panel.runModal() == .OK else { return }
-        var sources: [URL] = []
-        for url in panel.urls {
-            var isDirectory: ObjCBool = false
-            if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue {
-                if let walker = FileManager.default.enumerator(at: url, includingPropertiesForKeys: nil) {
-                    for case let file as URL in walker where file.pathExtension.lowercased() == "ncm" {
-                        sources.append(file)
-                    }
-                }
-            } else if url.pathExtension.lowercased() == "ncm" {
-                sources.append(url)
-            }
-        }
-        guard !sources.isEmpty else {
-            fail("没有找到 .ncm 文件", "所选位置里没有扩展名为 .ncm 的文件。")
-            return
-        }
-        busy = true
-        phase = "解码 .ncm"
-        taskTitle = "正在解码 \(sources.count) 个 .ncm 文件"
-        taskDetail = "本地解码，不联网、不需要账号"
-        let directory = root
-        let session = generation
-        workflow = Task {
-            let outcome = await Task.detached(priority: .userInitiated) { () -> (folder: URL, ok: [String], failed: [String]) in
-                let folder = directory.appendingPathComponent("NCM 导入")
-                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                var ok: [String] = []
-                var failed: [String] = []
-                var usedNames = Set<String>()
-                for source in sources {
-                    do {
-                        let song = try NcmDecoder.decode([UInt8](try Data(contentsOf: source)))
-                        let stem = Self.ncmFileStem(song: song, fallback: source.deletingPathExtension().lastPathComponent)
-                        var candidate = stem
-                        var suffix = 2
-                        while usedNames.contains(candidate.lowercased())
-                                || FileManager.default.fileExists(atPath: folder.appendingPathComponent(candidate + "." + song.format).path) {
-                            candidate = "\(stem) (\(suffix))"
-                            suffix += 1
-                        }
-                        usedNames.insert(candidate.lowercased())
-                        let fileURL = folder.appendingPathComponent(candidate + "." + song.format)
-                        try NcmTagWriter.tagged(song).write(to: fileURL)
-                        if let cover = song.cover, !cover.isEmpty {
-                            let coverURL = folder.appendingPathComponent(candidate + (song.coverMIME == "image/png" ? ".png" : ".jpg"))
-                            try? cover.write(to: coverURL)
-                        }
-                        ok.append(candidate)
-                    } catch {
-                        failed.append("\(source.lastPathComponent)：\(error.localizedDescription)")
-                    }
-                }
-                return (folder, ok, failed)
-            }.value
-            guard !shutDown, generation == session else { return }
-            busy = false
-            for line in outcome.failed { log("ncm 解码失败 · \(line)") }
-            guard !outcome.ok.isEmpty else {
-                fail("解码未成功", "没有文件被解开，具体原因已记入运行日志。")
-                return
-            }
-            phase = "解码完成"
-            taskTitle = "已解码 \(outcome.ok.count) 首到「NCM 导入」"
-            taskDetail = outcome.failed.isEmpty ? "文件在项目目录的「NCM 导入」文件夹中" : "另有 \(outcome.failed.count) 首失败，见运行日志"
-            log("ncm 解码完成：\(outcome.ok.count) 首 → \(outcome.folder.path)")
-            if resolvedImportMode == .rockbox, device != nil {
-                previewDecodedFolder(outcome.folder)
-            }
-        }
-    }
-
-    private nonisolated static func ncmFileStem(song: NcmDecoder.Song, fallback: String) -> String {
-        let base: String
-        if !song.title.isEmpty {
-            base = song.artist.isEmpty ? song.title : "\(song.artist) - \(song.title)"
-        } else {
-            base = fallback
-        }
-        let invalid = CharacterSet(charactersIn: "/:\\?%*|\"<>")
-        let cleaned = base.components(separatedBy: invalid).joined(separator: " ").trimmingCharacters(in: .whitespaces)
-        return cleaned.isEmpty ? "未命名" : cleaned
-    }
-
-    /// The Rockbox half of importMusic(), pointed at an arbitrary
-    /// folder instead of the download root: validate, preview, and let
-    /// the shared confirm step do the writing.
-    private func previewDecodedFolder(_ folder: URL) {
-        refreshDevice()
-        guard let target = device, target.canImport else { return }
-        importing = true; failed = false; percent = 0; queue = nil; completed = 0; skipped = 0
-        phase = "1/4 · 扫描歌曲"; taskTitle = "正在统计解码歌曲"
-        taskDetail = "先检查歌曲与目标，预览后再开始导入"
-        let session = generation
-        workflow = Task {
-            do {
-                let result = try await Task.detached(priority: .userInitiated) {
-                    let service = IPodImporter()
-                    try service.validateFilesystem(on: target)
-                    return try service.preview(service.audioFiles(in: folder), device: target,
-                                               playlistName: "NCM 导入", playlistID: nil, missing: 0)
-                }.value
-                guard !shutDown, generation == session else { return }
-                importing = false
-                phase = "等待确认"; taskTitle = "Rockbox 导入预览已就绪"
-                taskDetail = "确认后才写入设备"
-                rockboxPreview = result
-                NotificationCenter.default.post(name: .mbGoImport, object: nil)
-            } catch {
-                guard !shutDown, generation == session else { return }
-                importing = false
-                if IPodImporter.isDeviceIOError(error) { deviceIOFailure = true }
-                fail("导入预览未完成", error.localizedDescription)
-            }
-        }
-    }
-
     func importMusic() {
         guard !busy, !importing, !loadingLocalState, !shutDown else { return }
         refreshDevice()
@@ -2198,17 +1535,6 @@ proxy: ""
         guard let mode = resolvedImportMode else {
             fail("导入方式不可用", "设备未检测到所选音乐库，请切换导入方式。")
             return
-        }
-        if PlaylistSource.identify(source) == .netease {
-            let text = source.trimmingCharacters(in: .whitespacesAndNewlines)
-            let range = text.range(of: "[?&]id=([0-9]+)(?:[&#]|$)", options: .regularExpression)
-            let currentID = range.map { String(text[$0]).dropFirst(4).prefix { $0.isNumber } }
-            guard let playlist = selectedPlaylist, let currentID, String(currentID) == playlist.id,
-                  let sourceLink = PlaylistSource.extractURL(text), sourceLink.host?.lowercased() == "music.163.com",
-                  (sourceLink.path == playlist.sourceURL.path || (sourceLink.fragment ?? "").hasPrefix(playlist.sourceURL.path)) else {
-                fail("歌单归属未确认", "请先下载当前链接对应的歌单，避免把旧歌单或其他专辑混入。")
-                return
-            }
         }
         if mode == .rockbox && PlaylistSource.identify(source) == .apple {
             fail("Apple Music 歌单顺序尚未确认", "当前版本无法可靠取得该链接的完整歌单顺序，因此不会把整个下载目录当作这份歌单导入。")

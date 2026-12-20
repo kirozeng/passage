@@ -20,4 +20,4 @@ tar -xzf "$STAGING/engine.tar.gz" -C "$STAGING" podkit
 [[ "$("$STAGING/podkit" --version)" == "0.6.0" ]]
 mkdir -p "$ENGINE_DIR"
 cp -n "$STAGING/podkit" "$ENGINE_DIR/podkit"
-echo "Installed podkit 0.6.0 for Music Bridge. No device was changed."
+echo "Installed podkit 0.6.0 for Passage. No device was changed."

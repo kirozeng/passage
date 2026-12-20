@@ -102,6 +102,7 @@ struct SettingsPanel: View {
     @ObservedObject var app: AppState
     @ObservedObject var l10n = L.shared
     @Environment(\.palette) private var palette
+    @State private var showCompatibility = false
 
     var body: some View {
         ScrollView(.vertical, showsIndicators: false) {
@@ -115,25 +116,15 @@ struct SettingsPanel: View {
                               options: [(AudioQuality.lossless, L.t("无损 48k", "Lossless 48k")), (.hiRes, L.t("高解析 192k", "Hi-Res 192k"))])
                 }
             }
-            section(L.t("下载策略", "Download strategy")) {
-                row(icon: "arrow.down.circle", title: L.t("优先通道", "Preferred channel"), detail: L.t("Apple 负责匹配；网易云可作为已登录账号的备用源。", "Apple matches first; NetEase can fill gaps when signed in.")) {
-                    Segmented(selection: Binding(get: { app.model.downloadStrategy }, set: { app.model.downloadStrategy = $0 }),
-                              options: [(.appleFirst, L.t("Apple", "Apple")), (.neteaseFirst, L.t("网易云", "NetEase"))])
+            section(L.t("iPod", "iPod")) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ipodSection
+                    divider
+                    Toggle(L.t("保留原始封面", "Keep original cover"), isOn: Binding(get: { app.model.originalCover }, set: { app.model.originalCover = $0 }))
+                        .toggleStyle(.switch).tint(palette.button).padding(12)
+                    Toggle(L.t("导入 iPod 时写入 256px 封面", "Write 256px covers to iPod"), isOn: Binding(get: { app.model.ipodCover256 }, set: { app.model.ipodCover256 = $0 }))
+                        .toggleStyle(.switch).tint(palette.button).padding(12)
                 }
-                divider
-                Toggle(isOn: Binding(get: { app.model.fallbackEnabled }, set: { app.model.fallbackEnabled = $0 })) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L.t("Apple 没货时使用备用源", "Use a fallback when Apple has no match"))
-                        Text(L.t("只使用已匹配的网易云曲目，不会自动引入新平台。", "Only exact matched NetEase tracks are used."))
-                            .font(.system(size: 11.5)).foregroundStyle(palette.ink2)
-                    }
-                }
-                .toggleStyle(.switch).tint(palette.button).padding(12)
-                divider
-                Toggle(L.t("保留原始封面", "Keep original cover"), isOn: Binding(get: { app.model.originalCover }, set: { app.model.originalCover = $0 }))
-                    .toggleStyle(.switch).tint(palette.button).padding(12)
-                Toggle(L.t("导入 iPod 时写入 256px 封面", "Write 256px covers to iPod"), isOn: Binding(get: { app.model.ipodCover256 }, set: { app.model.ipodCover256 = $0 }))
-                    .toggleStyle(.switch).tint(palette.button).padding(12)
             }
             section(L.t("曲库", "Library")) {
                 Button {
@@ -147,30 +138,6 @@ struct SettingsPanel: View {
                 .buttonStyle(RowButtonStyle())
                 divider
                 MusicFolderRow(app: app)
-            }
-            section(L.t("完整工作台", "Full workspace")) {
-                Button {
-                    app.settingsOpen = false
-                    app.fullWorkspaceOpen = true
-                } label: {
-                    row(icon: "rectangle.3.group", title: L.t("打开完整工作台", "Open full workspace"),
-                        detail: L.t(".ncm 解码、网易云扫码登录、设备选择、导入方式、备用源和封面策略都在这里。",
-                                     ".ncm decoding, NetEase QR login, device selection, import modes, fallback and cover settings live here.")) {
-                        Image(systemName: "arrow.up.forward").font(.system(size: 11, weight: .semibold)).foregroundStyle(palette.ink3)
-                    }
-                }
-                .buttonStyle(RowButtonStyle())
-                divider
-                Button {
-                    app.settingsOpen = false
-                    app.model.startNeteaseLogin()
-                    app.fullWorkspaceOpen = true
-                } label: {
-                    row(icon: "qrcode", title: L.t("网易云扫码登录", "NetEase QR login"), detail: app.model.neteaseNickname ?? L.t("尚未登录", "Not signed in")) {
-                        Image(systemName: "arrow.up.forward").font(.system(size: 11, weight: .semibold)).foregroundStyle(palette.ink3)
-                    }
-                }
-                .buttonStyle(RowButtonStyle())
             }
             section(L.t("组件", "Components")) {
                 HStack(spacing: 6) {
@@ -212,6 +179,62 @@ struct SettingsPanel: View {
 
     // MARK: Pieces
 
+    /// The technical side of the device: import mode, where files go and
+    /// compatibility evidence. The main window only shows name, status and Sync.
+    @ViewBuilder private var ipodSection: some View {
+        let model = app.model
+        let locked = model.device == nil || model.busy || model.importing
+        row(icon: "arrow.triangle.branch", title: L.t("导入方式", "Import mode"),
+            detail: L.t("自动按 iPod 上已有的系统选择，一般不用改。", "Auto follows the system already on the iPod.")) {
+            Segmented(selection: Binding(get: { model.importMode }, set: { model.importMode = $0 }),
+                      options: IPodImportMode.allCases.map { ($0, Self.modeTitle($0)) })
+                .fixedSize()
+                .disabled(locked)
+                .opacity(locked ? 0.5 : 1)
+        }
+        divider
+        row(icon: "folder", title: L.t("写入位置", "Writes to"), detail: targetDirectory) { EmptyView() }
+        // The engine's hint is Chinese-only; English mode keeps the target line alone.
+        if model.device != nil, !L.isEnglish {
+            Text(model.importHint)
+                .font(.system(size: 11.5)).foregroundStyle(palette.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 44).padding(.trailing, 12).padding(.bottom, 10)
+        }
+        divider
+        Button { showCompatibility = true } label: {
+            row(icon: "checkmark.shield", title: L.t("兼容详情", "Compatibility"),
+                detail: model.device?.identity.title ?? L.t("连接 iPod 后可查看", "Connect an iPod to view")) {
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(palette.ink3)
+            }
+        }
+        .buttonStyle(RowButtonStyle())
+        .disabled(model.device == nil)
+        .popover(isPresented: $showCompatibility, arrowEdge: .trailing) {
+            if let device = model.device { IPodCompatibilityDetails(model: model, device: device) }
+        }
+    }
+
+    static func modeTitle(_ mode: IPodImportMode) -> String {
+        switch mode {
+        case .automatic: return L.t("自动", "Auto")
+        case .native: return L.t("原生", "Native")
+        case .rockbox: return "Rockbox"
+        }
+    }
+
+    private var targetDirectory: String {
+        guard let device = app.model.device else { return L.t("连接 iPod 后显示", "Shown once an iPod is connected") }
+        let volume = device.rootURL.lastPathComponent
+        if app.model.needsNativeInitialization { return volume + L.t(" · 首次同步时建立原生曲库", " · native library set up on first sync") }
+        switch app.model.resolvedImportMode {
+        case .rockbox: return volume + "/Music/"
+        case .native: return volume + L.t("/iPod_Control/Music · 原生曲库", "/iPod_Control/Music · native library")
+        case .automatic, nil: return volume + L.t(" · 没有可用的目标曲库", " · no usable library")
+        }
+    }
+
     private var header: some View {
         HStack(spacing: 12) {
             Group {
@@ -223,7 +246,7 @@ struct SettingsPanel: View {
             }
             .frame(width: 38, height: 38)
             VStack(alignment: .leading, spacing: 1) {
-                Text("Music Bridge").font(.system(size: 15, weight: .semibold)).foregroundStyle(palette.ink)
+                Text("Passage").font(.system(size: 15, weight: .semibold)).foregroundStyle(palette.ink)
                 Text(L.t("Apple Music → iPod classic", "Apple Music → iPod classic")).font(.system(size: 12)).foregroundStyle(palette.ink2)
             }
             Spacer()

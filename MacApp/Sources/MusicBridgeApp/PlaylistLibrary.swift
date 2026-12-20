@@ -6,15 +6,8 @@ struct PlaylistSong: Codable, Sendable, Equatable {
     let title: String
     let artist: String
     var album: String? = nil
-    /// NetEase track id and duration (milliseconds, the `dt` field), kept so
-    /// catalog matching can verify duration and later stages can refer back
-    /// to the source track. Optional: selections saved by older builds
-    /// decode unchanged without them.
-    var neteaseID: String? = nil
+    /// Optional source duration in milliseconds, retained for local metadata.
     var durationMs: Int? = nil
-    /// The track's ID on its home platform for non-NetEase sources
-    /// (QQ songmid, Kugou hash). NetEase tracks keep using neteaseID.
-    var platformID: String? = nil
 }
 
 struct PlaylistSelection: Codable, Sendable, Equatable {
@@ -25,127 +18,6 @@ struct PlaylistSelection: Codable, Sendable, Equatable {
     var tracks: [PlaylistSong]
     var sourceTrackCount: Int? = nil
 
-    static func netease(url: String) async throws -> PlaylistSelection {
-        guard PlaylistSource.identify(url) == .netease, let input = PlaylistSource.extractURL(url) else {
-            throw PlaylistLibraryError.invalidPlaylist
-        }
-        var resolved = input
-        if input.host == "163cn.tv" {
-            let (_, response) = try await URLSession.shared.data(from: input)
-            guard let final = response.url, final.host == "music.163.com" else { throw PlaylistLibraryError.invalidPlaylist }
-            resolved = final
-        }
-        let components = URLComponents(url: resolved, resolvingAgainstBaseURL: false)
-        let fragment = URLComponents(string: "https://music.163.com/" + (resolved.fragment ?? ""))
-        guard let id = (components?.queryItems ?? fragment?.queryItems)?.first(where: { $0.name == "id" })?.value,
-              !id.isEmpty, id.allSatisfy(\.isNumber) else { throw PlaylistLibraryError.invalidPlaylist }
-        let path = resolved.path + "/" + (resolved.fragment ?? "")
-        if path.contains("album") {
-            let data = try await request(URL(string: "https://music.163.com/api/v1/album/\(id)")!)
-            return try parseAlbum(data, id: id)
-        }
-        if path.contains("song") {
-            var detail = URLComponents(string: "https://music.163.com/api/song/detail")!
-            detail.queryItems = [URLQueryItem(name: "ids", value: "[\(id)]")]
-            let data = try await request(detail.url!)
-            return try parseSong(data, id: id)
-        }
-        guard path.contains("playlist") else { throw PlaylistLibraryError.invalidPlaylist }
-        let data = try await request(URL(string: "https://music.163.com/api/v6/playlist/detail?id=\(id)&n=10000&s=0")!)
-        guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              envelope["code"] as? Int == 200, let playlist = envelope["playlist"] as? [String: Any],
-              let name = playlist["name"] as? String,
-              let coverString = playlist["coverImgUrl"] as? String,
-              let cover = URL(string: coverString.replacingOccurrences(of: "http://", with: "https://")),
-              let items = playlist["trackIds"] as? [[String: Any]] else { throw PlaylistLibraryError.invalidPlaylist }
-        let ids = items.compactMap { ($0["id"] as? NSNumber)?.stringValue }
-        guard !ids.isEmpty, ids.count == items.count,
-              ids.count == playlist["trackCount"] as? Int else { throw PlaylistLibraryError.incompletePlaylist }
-        var songs: [String: PlaylistSong] = [:]
-        for start in stride(from: 0, to: ids.count, by: 100) {
-            try Task.checkCancellation()
-            let batch = Array(ids[start..<min(start + 100, ids.count)])
-            var detail = URLComponents(string: "https://music.163.com/api/song/detail")!
-            detail.queryItems = [URLQueryItem(name: "ids", value: "[" + batch.joined(separator: ",") + "]")]
-            let response = try await request(detail.url!)
-            guard let object = try JSONSerialization.jsonObject(with: response) as? [String: Any],
-                  object["code"] as? Int == 200,
-                  let tracks = object["songs"] as? [[String: Any]] else { throw PlaylistLibraryError.incompletePlaylist }
-            for track in tracks {
-                guard let trackID = (track["id"] as? NSNumber)?.stringValue,
-                      let title = track["name"] as? String,
-                      let artists = track["artists"] as? [[String: Any]] else { continue }
-                songs[trackID] = PlaylistSong(title: title, artist: artists.compactMap { $0["name"] as? String }.joined(separator: " & "),
-                                              neteaseID: trackID, durationMs: (track["dt"] as? NSNumber)?.intValue)
-            }
-        }
-        let ordered = ids.compactMap { songs[$0] }
-        guard ordered.count == ids.count else { throw PlaylistLibraryError.incompletePlaylist }
-        return PlaylistSelection(id: id, name: name, sourceURL: URL(string: "https://music.163.com/playlist?id=\(id)")!,
-                                 coverURL: cover, tracks: ordered, sourceTrackCount: ordered.count)
-    }
-
-    static func parseAlbum(_ data: Data, id: String) throws -> PlaylistSelection {
-        guard !id.isEmpty, id.allSatisfy(\.isNumber),
-              let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              envelope["code"] as? Int == 200, let album = envelope["album"] as? [String: Any],
-              let actualID = (album["id"] as? NSNumber)?.stringValue, actualID == id,
-              let name = album["name"] as? String, !name.isEmpty,
-              let coverString = album["picUrl"] as? String,
-              let cover = URL(string: coverString.replacingOccurrences(of: "http://", with: "https://")),
-              let tracks = envelope["songs"] as? [[String: Any]],
-              let count = album["size"] as? Int, count > 0, tracks.count == count else {
-            throw PlaylistLibraryError.incompletePlaylist
-        }
-        let songs: [PlaylistSong] = tracks.compactMap { track in
-            guard let title = track["name"] as? String, !title.isEmpty,
-                  let artists = track["ar"] as? [[String: Any]] else { return nil }
-            let artist = artists.compactMap { $0["name"] as? String }.joined(separator: " & ")
-            guard !artist.isEmpty else { return nil }
-            return PlaylistSong(title: title, artist: artist, album: name,
-                                neteaseID: (track["id"] as? NSNumber)?.stringValue,
-                                durationMs: (track["dt"] as? NSNumber)?.intValue)
-        }
-        guard songs.count == count else { throw PlaylistLibraryError.incompletePlaylist }
-        return PlaylistSelection(id: id, name: name, sourceURL: URL(string: "https://music.163.com/album?id=\(id)")!,
-                                 coverURL: cover, tracks: songs, sourceTrackCount: count)
-    }
-
-    /// A single-song link becomes a one-track selection, so the rest of
-    /// the pipeline (catalog matching, download, import) treats it like
-    /// any other list. The song's album is deliberately left unset on
-    /// the track, matching the playlist path: catalog matching must not
-    /// veto a candidate over an album-name spelling difference. The
-    /// album's artwork still becomes the selection cover.
-    static func parseSong(_ data: Data, id: String) throws -> PlaylistSelection {
-        guard !id.isEmpty, id.allSatisfy(\.isNumber),
-              let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              envelope["code"] as? Int == 200,
-              let tracks = envelope["songs"] as? [[String: Any]], tracks.count == 1,
-              let track = tracks.first,
-              (track["id"] as? NSNumber)?.stringValue == id,
-              let title = track["name"] as? String, !title.isEmpty,
-              let artists = (track["ar"] as? [[String: Any]]) ?? (track["artists"] as? [[String: Any]]),
-              let albumInfo = track["al"] as? [String: Any],
-              let coverString = albumInfo["picUrl"] as? String,
-              let cover = URL(string: coverString.replacingOccurrences(of: "http://", with: "https://")) else {
-            throw PlaylistLibraryError.incompletePlaylist
-        }
-        let artist = artists.compactMap { $0["name"] as? String }.joined(separator: " & ")
-        guard !artist.isEmpty else { throw PlaylistLibraryError.incompletePlaylist }
-        let song = PlaylistSong(title: title, artist: artist,
-                                neteaseID: id, durationMs: (track["dt"] as? NSNumber)?.intValue)
-        return PlaylistSelection(id: id, name: title, sourceURL: URL(string: "https://music.163.com/song?id=\(id)")!,
-                                 coverURL: cover, tracks: [song], sourceTrackCount: 1)
-    }
-
-    private static func request(_ url: URL) async throws -> Data {
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 25
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { throw PlaylistLibraryError.invalidPlaylist }
-        return data
-    }
 }
 
 enum PlaylistLibraryError: LocalizedError {

@@ -88,10 +88,6 @@ private struct ShellContent: View {
         .ignoresSafeArea()
         .sheet(isPresented: $app.logsOpen) { LogsView(app: app) }
         .sheet(isPresented: $app.taskCenterOpen) { TaskCenterView(app: app) }
-        .sheet(isPresented: $app.fullWorkspaceOpen) {
-            BridgeView(model: app.model)
-                .frame(minWidth: 980, minHeight: 680)
-        }
     }
 }
 
@@ -280,11 +276,10 @@ struct LinkField: View {
     @ViewBuilder private var content: some View {
         let font = Font.system(size: large ? 15 : 13)
         if app.model.componentsMissing {
-            Text(app.model.provisioning ? L.t("正在安装下载组件…", "Installing download components…") : L.t("需要先安装下载组件", "Download components are needed"))
+            Text(L.t("需要手动配置下载组件", "Download components need manual setup"))
                 .font(font).foregroundStyle(palette.ink2)
             Spacer()
-            if app.model.provisioning { ProgressView().controlSize(.small) }
-            else { pillButton(L.t("安装", "Install")) { app.model.provisionComponents() } }
+            pillButton(L.t("查看设置", "Open Settings")) { app.settingsOpen = true }
         } else if app.model.needsAppleLogin {
             Text(L.t("登录 Apple 账号后即可下载", "Sign in to Apple to download")).font(font).foregroundStyle(palette.ink3)
             Spacer()

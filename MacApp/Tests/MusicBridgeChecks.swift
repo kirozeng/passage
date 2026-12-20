@@ -5,12 +5,8 @@ struct BridgeChecks {
     @MainActor
     static func main() async throws {
         precondition(PlaylistSource.identify("https://music.apple.com/cn/playlist/example/pl.abc") == .apple)
-        precondition(PlaylistSource.identify("https://music.163.com/#/playlist?id=123") == .netease)
-        precondition(PlaylistSource.identify("https://music.163.com/playlist?id=123") == .netease)
-        precondition(PlaylistSource.identify("分享张国荣的专辑《REMEMBRANCE Leslie》https://163cn.tv/bjJ68pFq (@网易云音乐)") == .netease)
-        precondition(PlaylistSource.identify("https://music.163.com/album?id=162353328") == .netease)
-        precondition(PlaylistSource.identify("https://music.163.com/song?id=456") == .netease)
-        precondition(PlaylistSource.identify("https://music.163.com/#/song?id=456") == .netease)
+        precondition(PlaylistSource.identify("https://example.invalid/playlist/123") == nil)
+        precondition(PlaylistSource.identify("file:///tmp/playlist") == nil)
         precondition(PlaylistSource.identify("https://music.apple.com/cn/song/example/123456") == .apple)
         precondition(PlaylistSource.identify("https://music.apple.com/cn/album/example/123456?i=789") == .apple)
         precondition(PlaylistSource.identify("https://music.apple.com/cn/album/example/123456") == .apple)
@@ -67,25 +63,13 @@ struct BridgeChecks {
         precondition(!UpdateChecker.isNewer((8, 2), than: (8, 2)))
         precondition(!UpdateChecker.isNewer((8, 1), than: (8, 2)))
         let releasesJSON = Data("""
-        [{"tag_name":"components-6","name":"组件包 v6","html_url":"https://github.com/ZexinLiu725/music-bridge/releases/tag/components-6","draft":false,"prerelease":false},
-         {"tag_name":"app-2026-12-10-v83","name":"Music Bridge v8.3","html_url":"https://github.com/ZexinLiu725/music-bridge/releases/tag/app-2026-12-10-v83","draft":true,"prerelease":false},
-         {"tag_name":"app-2026-12-04-v82","name":"Music Bridge v8.2","html_url":"https://github.com/ZexinLiu725/music-bridge/releases/tag/app-2026-12-04-v82","draft":false,"prerelease":false}]
+        [{"tag_name":"components-6","name":"组件包 v6","html_url":"https://github.com/kirozeng/passage/releases/tag/components-6","draft":false,"prerelease":false},
+         {"tag_name":"app-2026-12-10-v83","name":"Passage v8.3","html_url":"https://github.com/kirozeng/passage/releases/tag/app-2026-12-10-v83","draft":true,"prerelease":false},
+         {"tag_name":"app-2026-12-04-v82","name":"Passage v8.2","html_url":"https://github.com/kirozeng/passage/releases/tag/app-2026-12-04-v82","draft":false,"prerelease":false}]
         """.utf8)
         let picked = UpdateChecker.pickAppRelease(from: releasesJSON)
         precondition(picked?.tag == "app-2026-12-04-v82" && picked?.displayVersion == "v8.2")
         precondition(UpdateChecker.pickAppRelease(from: Data("not json".utf8)) == nil)
-        let albumJSON = Data("""
-        {"code":200,"album":{"id":162353328,"name":"REMEMBRANCE Leslie","size":2,"picUrl":"https://example.com/a.jpg"},"songs":[{"name":"第一首","ar":[{"name":"张国荣"}]},{"name":"第二首","ar":[{"name":"张国荣"}]}]}
-        """.utf8)
-        let album = try PlaylistSelection.parseAlbum(albumJSON, id: "162353328")
-        precondition(album.name == "REMEMBRANCE Leslie" && album.tracks.map(\.title) == ["第一首", "第二首"])
-        do { _ = try PlaylistSelection.parseAlbum(albumJSON, id: "1"); preconditionFailure("Wrong album accepted") } catch {}
-        let songJSON = Data("""
-        {"code":200,"songs":[{"id":456,"name":"单曲一首","ar":[{"name":"歌手甲"}],"al":{"name":"某专辑","picUrl":"https://example.com/s.jpg"},"dt":123000}]}
-        """.utf8)
-        let song = try PlaylistSelection.parseSong(songJSON, id: "456")
-        precondition(song.name == "单曲一首" && song.tracks.count == 1 && song.tracks[0].neteaseID == "456" && song.tracks[0].durationMs == 123000)
-        do { _ = try PlaylistSelection.parseSong(songJSON, id: "1"); preconditionFailure("Wrong song accepted") } catch {}
         for value in ["https://music.apple.com.attacker.example/cn/playlist/x/pl.abc", "https://music.apple.com@attacker.example/playlist/pl.abc", "file:///tmp/playlist", "https://example.com/playlist/123"] {
             precondition(PlaylistSource.identify(value) == nil)
         }
@@ -331,8 +315,8 @@ struct BridgeChecks {
                                "-map", "0:a", "-map", "1:v", "-c", "copy", "-disposition:v", "attached_pic", withCover.path])
         try manager.removeItem(at: downloads.appendingPathComponent("2.m4a"))
         try manager.moveItem(at: withCover, to: downloads.appendingPathComponent("2.m4a"))
-        let selection = PlaylistSelection(id: "123", name: "测试/歌单", sourceURL: URL(string: "https://music.163.com/playlist?id=123")!,
-                                         coverURL: URL(string: "https://p1.music.126.net/cover.jpg")!,
+        let selection = PlaylistSelection(id: "123", name: "测试/歌单", sourceURL: URL(string: "https://music.apple.com/cn/playlist/example/pl.123")!,
+                                         coverURL: URL(string: "https://example.com/cover.jpg")!,
                                          tracks: [PlaylistSong(title: "歌曲2", artist: "歌手2"), PlaylistSong(title: "歌曲1", artist: "歌手1"),
                                                   PlaylistSong(title: "尚未下载", artist: "歌手4")])
         let library = PlaylistLibrary(root: base)

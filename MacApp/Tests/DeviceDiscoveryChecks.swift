@@ -57,6 +57,30 @@ enum DeviceDiscoveryChecks {
         var replacement = b; replacement.volumeIdentifier = "different-volume"
         devices = [replacement]; model.refreshDevice()
         precondition(model.device == nil && !model.canImport)
-        print("PASS: non-iPod USB filtering, file-vs-hardware evidence, corrupt/compressed library guards, explicit multi-device selection, UUID replacement, capacity-independent import identity")
+        // The device panel's one-line notice: short reason, one next step,
+        // and Sync stays disabled unless the note only describes the first sync.
+        devices = []; model.refreshDevice()
+        let none = DeviceNotice.evaluate(model)
+        precondition(none?.action == .refresh && none?.blocksSync == true && none?.tone == .info)
+        let picker = BridgeModel(root: root, preferences: preferences, deviceProvider: { [a, b] }, monitorDevices: false)
+        defer { picker.shutdown() }
+        let unchosen = DeviceNotice.evaluate(picker)
+        precondition(picker.device == nil && unchosen?.action == .chooseDevice && unchosen?.blocksSync == true)
+        let readOnly = IPodDevice(name: "只读", rootURL: root.appendingPathComponent("R"), musicURL: root.appendingPathComponent("R/Music"),
+            writeState: .readOnly, isRockbox: false, volumeIdentifier: "R", hasNativeDatabase: true)
+        devices = [readOnly]; model.refreshDevice(); model.selectDevice("R")
+        let lockedNotice = DeviceNotice.evaluate(model)
+        precondition(lockedNotice?.tone == .warning && lockedNotice?.action == .refresh && lockedNotice?.blocksSync == true)
+        let fresh = IPodDevice(name: "新设备", rootURL: root.appendingPathComponent("N"), musicURL: root.appendingPathComponent("N/Music"),
+            writeState: .writable, isRockbox: false, volumeIdentifier: "N")
+        devices = [fresh]; model.refreshDevice(); model.selectDevice("N"); model.importMode = .automatic
+        let firstSync = DeviceNotice.evaluate(model)
+        precondition(model.needsNativeInitialization && firstSync?.tone == .info && firstSync?.blocksSync == false)
+        let rockboxOnly = IPodDevice(name: "Rockbox", rootURL: root.appendingPathComponent("K"), musicURL: root.appendingPathComponent("K/Music"),
+            writeState: .writable, isRockbox: true, volumeIdentifier: "K")
+        devices = [rockboxOnly]; model.refreshDevice(); model.selectDevice("K")
+        let noLibrary = DeviceNotice.evaluate(model)
+        precondition(noLibrary?.action == .settings && noLibrary?.blocksSync == true && noLibrary?.detail == (L.isEnglish ? nil : model.importHint))
+        print("PASS: non-iPod USB filtering, file-vs-hardware evidence, corrupt/compressed library guards, explicit multi-device selection, UUID replacement, capacity-independent import identity, device panel notices")
     }
 }

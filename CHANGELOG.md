@@ -23,8 +23,8 @@
   Fixed imports nesting tracks inside multi-level generated folders; they now land in a single playlist folder
 
 ### 说明 / Notes
-- 音源机制：以网易云歌单信息为索引，实际音源是 Apple Music，下载后解密
-  How it works: NetEase playlists serve as the index; the actual audio is downloaded from Apple Music and decrypted
+- 音源机制：以 Apple Music 链接为下载入口，音频在本地解密后再按确认导入 iPod
+  How it works: Apple Music links are the download entry point; audio is decrypted locally and imported to the iPod only after confirmation
 - 文档补齐：界面口径统一为 SwiftUI，补平铺下载与单层导入的行为说明，与 Rockbox 固件仓库互链（提交 `423ea4b`）
 
 ## [文档] — 2026-11-06

@@ -23,9 +23,8 @@ struct BridgeView: View {
     @State private var deviceDetailsExpanded = false
     @State private var page: Page = .download
 
-    /// One task per page: download, import, decode, settings. Everything
-    /// in the app belongs to exactly one of the four.
-    private enum Page { case download, importMusic, decode, settings }
+    /// One task per page: download, import and settings.
+    private enum Page { case download, importMusic, settings }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -41,7 +40,6 @@ struct BridgeView: View {
                         switch page {
                         case .download: downloadPage
                         case .importMusic: importPage
-                        case .decode: decodePage
                         case .settings: SettingsPage(model: model)
                         }
                     }
@@ -61,7 +59,6 @@ struct BridgeView: View {
         .onChange(of: model.settingsExpanded) { _, expanded in if expanded { page = .settings } }
         .onReceive(NotificationCenter.default.publisher(for: .mbGoDownload)) { _ in page = .download }
         .onReceive(NotificationCenter.default.publisher(for: .mbGoImport)) { _ in page = .importMusic }
-        .onReceive(NotificationCenter.default.publisher(for: .mbGoDecode)) { _ in page = .decode }
         .onReceive(NotificationCenter.default.publisher(for: .mbGoSettings)) { _ in page = .settings }
         .foregroundStyle(Paint.white)
         .font(.system(size: 13))
@@ -88,9 +85,7 @@ struct BridgeView: View {
         }
     }
 
-    /// Left navigation in the shape of the mature desktop apps: identity
-    /// at the top, the three destinations in the middle, and the NetEase
-    /// account anchored at the bottom where a user row belongs.
+    /// Left navigation for the Apple Music to iPod workflow.
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
@@ -99,17 +94,15 @@ struct BridgeView: View {
                 IPodGlyph()
                     .scaleEffect(0.62)
                     .frame(width: 24, height: 38)
-                Text("Music Bridge").font(.system(size: 15, weight: .semibold)).tracking(-0.3)
+                Text("Passage").font(.system(size: 15, weight: .semibold)).tracking(-0.3)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 10)
             .padding(.bottom, 16)
             navRow(.download, icon: "arrow.down.circle.fill", label: "下载")
             navRow(.importMusic, icon: "tray.and.arrow.down.fill", label: "导入")
-            navRow(.decode, icon: "lock.open.fill", label: "解码")
             navRow(.settings, icon: "gearshape.fill", label: "设置")
             Spacer(minLength: 12)
-            sidebarAccount
         }
         .padding(.horizontal, 14)
         .padding(.top, 36)
@@ -145,33 +138,6 @@ struct BridgeView: View {
             Text(subtitle).font(.system(size: 12)).foregroundStyle(Paint.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// The account lives at the bottom of the sidebar. Signed out, the row
-    /// is the sign-in entry (jump to settings, the QR code appears there);
-    /// signed in, it shows who and which tier, and leads to the settings
-    /// page, where sign-out lives.
-    private var sidebarAccount: some View {
-        Button {
-            page = .settings
-            if model.neteaseNickname == nil { model.startNeteaseLogin() }
-        } label: {
-            HStack(spacing: 9) {
-                Circle().fill(model.neteaseNickname != nil ? Paint.green : Paint.placeholder).frame(width: 8, height: 8)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(model.neteaseNickname ?? "网易云未登录")
-                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(Paint.white).lineLimit(1)
-                    Text(model.neteaseNickname == nil ? "点此扫码登录" : (model.neteaseIsVIP ? "黑胶 VIP" : "普通账号"))
-                        .font(.system(size: 11)).foregroundStyle(Paint.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 10).padding(.vertical, 8)
-            .background(Color.white, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(Paint.line, lineWidth: 1))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     /// Sits above every page while a newer app release exists and the
@@ -270,8 +236,8 @@ struct BridgeView: View {
                     Text(note).font(.system(size: 12, weight: .medium)).foregroundStyle(Paint.blue)
                 }
                 if model.componentsMissing {
-                    Button(model.provisioning ? "正在备齐组件…" : "一键备齐组件") { model.provisionComponents() }
-                        .disabled(model.provisioning)
+                    Text("自动安装组件暂不可用，请按 README 手动安装 amdl 和 wrapper-lite。")
+                        .font(.system(size: 12)).foregroundStyle(Paint.orange)
                 }
             }
             Spacer(minLength: 0)
@@ -293,55 +259,10 @@ struct BridgeView: View {
         .frame(maxWidth: 780, alignment: .leading)
     }
 
-    private var decodePage: some View {
-        VStack(spacing: 20) {
-            pageHeader("解码", "把网易云下载的 .ncm 解出成普通音频。")
-            ncmCard
-            if model.busy {
-                decodeStatusCard
-            }
-            ncmInfoCard
-        }
-        .frame(maxWidth: 780, alignment: .leading)
-    }
-
-    /// While a decode runs, the shared task fields carry its progress;
-    /// show them in the same icon-and-two-lines strip the cards use.
-    private var decodeStatusCard: some View {
-        HStack(spacing: 14) {
-            BridgeIcon(kind: .music)
-                .frame(width: 18, height: 18).foregroundStyle(Paint.secondary)
-                .frame(width: 34, height: 34)
-                .background(Color.black.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(model.taskTitle).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                Text(model.taskDetail).font(.system(size: 11)).foregroundStyle(Paint.secondary).lineLimit(2)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(20)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .floatingSurface()
-    }
-
-    private var ncmInfoCard: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("解码之后").font(.system(size: 15, weight: .semibold))
-            Text("音频落在项目目录的「NCM 导入」文件夹，文件名是「歌手 - 歌名」。")
-                .font(.system(size: 12)).foregroundStyle(Paint.secondary)
-            Text("Rockbox 模式且 iPod 已连接时，解码完会自动跳到导入页，确认后才写入设备。")
-                .font(.system(size: 12)).foregroundStyle(Paint.secondary)
-        }
-        .padding(20)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .floatingSurface()
-    }
-
-
     private var sourceCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("歌单来源").font(.system(size: 15, weight: .semibold))
+                Text("Apple Music 来源").font(.system(size: 15, weight: .semibold))
                 Spacer()
                 BridgeIcon(kind: .link).frame(width: 12, height: 12).foregroundStyle(Paint.secondary)
                 Text(sourceStatus).font(.system(size: 12, weight: .regular)).foregroundStyle(Paint.secondary)
@@ -353,7 +274,7 @@ struct BridgeView: View {
                     BridgeIcon(kind: .link).frame(width: 14, height: 14).foregroundStyle(Paint.placeholder)
                     ZStack(alignment: .leading) {
                         if model.source.isEmpty {
-                            Text("粘贴公开歌单链接...").foregroundStyle(Paint.placeholder).allowsHitTesting(false)
+                            Text("粘贴 Apple Music 链接...").foregroundStyle(Paint.placeholder).allowsHitTesting(false)
                         }
                         TextField("", text: $model.source)
                         .textFieldStyle(.plain)
@@ -391,12 +312,8 @@ struct BridgeView: View {
                 .keyboardShortcut(.return, modifiers: .command)
             }
             .padding(.top, 16)
-            // Recognition scope reads as marks, not a sentence: one quiet
-            // pill per platform.
+            // The app accepts Apple Music links only.
             HStack(spacing: 6) {
-                platformChip("网易云")
-                platformChip("QQ 音乐")
-                platformChip("酷狗")
                 platformChip("Apple Music")
                 Spacer(minLength: 0)
             }
@@ -417,9 +334,6 @@ struct BridgeView: View {
         if model.source.isEmpty { return "等待链接" }
         switch PlaylistSource.identify(model.source) {
         case .apple: return "Apple Music"
-        case .netease: return "网易云歌单"
-        case .qq: return "QQ 音乐歌单"
-        case .kugou: return "酷狗歌单"
         case nil: return "请检查链接"
         }
     }
@@ -495,28 +409,6 @@ struct BridgeView: View {
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
             .background(Color.black.opacity(0.045), in: Capsule())
-    }
-
-    /// Stage 5c entry: .ncm files from the official NetEase client are
-    /// decoded locally, then handed to the same import flow.
-    private var ncmCard: some View {
-        HStack(spacing: 14) {
-            BridgeIcon(kind: .music)
-                .frame(width: 18, height: 18).foregroundStyle(Paint.secondary)
-                .frame(width: 34, height: 34)
-                .background(Color.black.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
-            VStack(alignment: .leading, spacing: 3) {
-                Text("网易云 .ncm 文件").font(.system(size: 15, weight: .semibold))
-                Text("官方客户端下载的加密文件，本地解码后导入。")
-                    .font(.system(size: 12)).foregroundStyle(Paint.secondary)
-            }
-            Spacer(minLength: 0)
-            Button("选择文件或文件夹…") { model.importNCM() }
-                .disabled(model.busy || model.importing)
-        }
-        .padding(20)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .floatingSurface()
     }
 
     private var deviceCard: some View {

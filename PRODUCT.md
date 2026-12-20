@@ -1,6 +1,6 @@
-# Music Bridge
+# Passage
 
-Native macOS software for migrating playlists from mainstream Chinese music players, downloading locally, and explicitly importing music to a writable Rockbox or supported stock-firmware iPod. Current link recognition is limited to music.163.com and music.apple.com; other sources are not yet integrated.
+Native macOS software for downloading Apple Music links locally and explicitly importing music to a writable Rockbox or supported stock-firmware iPod. The product flow is intentionally limited to Apple Music → iPod.
 
 ## Platform
 macOS 14+, SwiftUI hosted in an AppKit window, SwiftPM executable packaged as an application.

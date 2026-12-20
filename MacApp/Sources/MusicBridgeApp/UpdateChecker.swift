@@ -1,10 +1,7 @@
 import Foundation
 
-/// The newest app release published on GitHub, as offered to the user
-/// by the update banner. Only app releases count: the same repository
-/// also publishes component packs (tags like "components-5"), which
-/// the app already installs from the settings page and must never be
-/// mistaken for an app update.
+/// The newest app release published on this fork's GitHub repository, as
+/// offered to the user by the update banner. Component-pack tags are ignored.
 struct AppRelease: Equatable {
     let major: Int
     let minor: Int

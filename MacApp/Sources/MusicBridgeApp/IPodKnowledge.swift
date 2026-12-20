@@ -144,7 +144,7 @@ enum IPodKnowledge {
            profiles.contains(where: { $0.id == configured }) {
             // A model we wrote is configuration evidence, never fresh hardware identification.
             identity.profileID = nil; identity.modelCode = nil; identity.configuredProfileID = configured
-            identity.evidence = ["设备型号记录由 Music Bridge 初始化时按用户选择写入；实际代数未自动确认"]
+            identity.evidence = ["设备型号记录由 Passage 初始化时按用户选择写入；实际代数未自动确认"]
         }
         if let usb = usbIdentity(root) {
             identity.usbEvidence = String(format: "USB %04x:%04x（沿当前卷的设备链读取）", usb.vendor, usb.product)

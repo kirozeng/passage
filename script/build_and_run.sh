@@ -2,17 +2,25 @@
 set -euo pipefail
 BRIDGE_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MODE="${1:-run}"
-APP="$BRIDGE_ROOT/dist/MusicBridgeApp.app"
+APP="$BRIDGE_ROOT/dist/Passage.app"
 # The user-facing version lives in the repo-root VERSION file and is
-# stamped into the bundle below: the settings page shows it and the
-# update check compares against it, so a release is not a release
-# until VERSION is bumped. Build number follows the release-tag
-# scheme (8.2 -> 82).
-APP_VERSION="$(tr -d '[:space:]' < "$BRIDGE_ROOT/VERSION")"
-APP_MAJOR="${APP_VERSION%%.*}"
-APP_MINOR="${APP_VERSION##*.}"
-[[ "$APP_MINOR" == "$APP_VERSION" ]] && APP_MINOR="0"
-APP_BUILD=$((APP_MAJOR * 10 + APP_MINOR))
+# stamped into the bundle below. VERSION is tracked so clean clones get
+# the same value. The deterministic development fallback keeps older
+# checkouts buildable while they are being migrated.
+if [[ -f "$BRIDGE_ROOT/VERSION" ]]; then
+  APP_VERSION="$(tr -d '[:space:]' < "$BRIDGE_ROOT/VERSION")"
+else
+  APP_VERSION="0.0.0-dev"
+  echo "warning: VERSION is missing; using deterministic development version $APP_VERSION" >&2
+fi
+if [[ "$APP_VERSION" =~ ^([0-9]+)(\.([0-9]+))?([.-].*)?$ ]]; then
+  APP_MAJOR="${BASH_REMATCH[1]}"
+  APP_MINOR="${BASH_REMATCH[3]:-0}"
+else
+  echo "error: VERSION must start with numeric major and minor components (for example 8.3)" >&2
+  exit 2
+fi
+APP_BUILD=$((10#${APP_MAJOR} * 10 + 10#${APP_MINOR}))
 # SwiftBuild (the default build system) fails to initialize on this machine
 # with "Unknown error parsing property list" before generating any file, so
 # builds pin the native build system until that toolchain issue is resolved.
@@ -40,7 +48,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <key>CFBundleShortVersionString</key><string>$APP_VERSION</string>
 <key>CFBundleVersion</key><string>$APP_BUILD</string>
 <key>CFBundleIdentifier</key><string>cn.unmeta.musicbridge.rebuilt</string>
-<key>CFBundleName</key><string>Music Bridge</string>
+<key>CFBundleName</key><string>Passage</string>
+<key>CFBundleDisplayName</key><string>Passage</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>MusicBridgeIcon.png</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>

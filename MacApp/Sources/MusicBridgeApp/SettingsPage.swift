@@ -27,11 +27,7 @@ struct SettingsPage: View {
     private var settingsPage: some View {
         VStack(spacing: 20) {
             pageHeader("设置", "账号、下载偏好与运行日志。")
-            if model.neteaseQRImage != nil {
-                qrCard
-            }
             appleAccountCard
-            accountCard
             disclosures
             logCard
             versionRow
@@ -58,27 +54,6 @@ struct SettingsPage: View {
         return build.isEmpty ? short : "\(short)（\(build)）"
     }
 
-    /// Shown on the settings page while a NetEase QR login is in progress.
-    private var qrCard: some View {
-        HStack(spacing: 16) {
-            if let qr = model.neteaseQRImage {
-                Image(nsImage: qr)
-                    .interpolation(.none)
-                    .resizable()
-                    .frame(width: 148, height: 148)
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                Text("用网易云 App 扫码登录").font(.system(size: 14, weight: .semibold))
-                Text(model.neteaseLoginPhaseText).foregroundStyle(Paint.secondary)
-                Button("取消") { model.cancelNeteaseLogin() }
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(20)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .floatingSurface()
-    }
-
     /// Apple sign-in happens in a terminal (the wrapper's own login
     /// script), so this card is the guided path into it: the current
     /// state, a button that opens the login terminal, and an honest
@@ -94,18 +69,15 @@ struct SettingsPage: View {
                     .disabled(model.checkingService)
                 Button("登录 Apple 账号") { model.openAppleLogin() }
             }
-            Text("下载 Apple Music 要先用 Apple 账号登录一次。点登录会自动打开一个登录窗口，账号、密码和验证码只在那个窗口里输给 Apple，Music Bridge 不保存；登录完成回到这里，状态会自动变绿。")
+            Text("下载 Apple Music 要先用 Apple 账号登录一次。点登录会自动打开一个登录窗口，账号、密码和验证码只在那个窗口里输给 Apple，Passage 不保存；登录完成回到这里，状态会自动变绿。")
                 .font(.system(size: 12)).foregroundStyle(Paint.secondary).lineSpacing(3)
             if let note = model.appleLoginNote {
                 Text(note).font(.system(size: 12, weight: .medium)).foregroundStyle(Paint.blue).lineSpacing(3)
             }
-            // Always shown: existing users need a visible way to pull a
-            // newer component pack. Gating this on componentsMissing hid
-            // the button from everyone who already had components, which
-            // made the v8 key-rotation fix unreachable for them (ZXH,
-            // 2026-12-01).
-            Button(model.provisioning ? "正在备齐组件…" : (model.componentsMissing ? "一键备齐组件" : "重新安装组件")) { model.provisionComponents() }
-                .disabled(model.provisioning)
+            if model.componentsMissing {
+                Text("本仓库当前没有可验证的预构建组件包，自动安装暂不可用。请按 README 从上游项目手动安装 amdl 和 wrapper-lite。")
+                    .font(.system(size: 12)).foregroundStyle(Paint.orange).lineSpacing(3)
+            }
         }
         .padding(23)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -128,37 +100,9 @@ struct SettingsPage: View {
         }
     }
 
-    /// Full sign-in section for the settings page; the sidebar account
-    /// row is the compact everyday version of the same state.
-    private var accountCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("网易云账号").font(.system(size: 15, weight: .semibold))
-            if let name = model.neteaseNickname {
-                HStack {
-                    Text("\(name)（\(model.neteaseIsVIP ? "黑胶 VIP" : "普通账号")）")
-                    Spacer()
-                    Button("退出登录") { model.logoutNetease() }
-                }
-            } else {
-                HStack {
-                    Text("未登录").foregroundStyle(Paint.secondary)
-                    Spacer()
-                    Button("扫码登录") { model.startNeteaseLogin() }
-                }
-            }
-            Text("登录保存在本机。黑胶 VIP 可直下付费与无损；普通账号仅免费曲目。")
-                .font(.system(size: 12)).foregroundStyle(Paint.secondary).lineSpacing(3)
-        }
-        .padding(23)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .floatingSurface()
-    }
-
     private var disclosures: some View {
         VStack(spacing: 0) {
-            // The two choices most people actually make stay visible. The
-            // account lives in the sidebar; everything else is behind
-            // 高级设置.
+            // The two choices most people actually make stay visible.
             VStack(alignment: .leading, spacing: 14) {
                 Picker("下载音质", selection: $model.quality) {
                     ForEach(AudioQuality.allCases) { quality in
@@ -166,17 +110,10 @@ struct SettingsPage: View {
                     }
                 }
                 .pickerStyle(.menu)
-                Picker("下载通道", selection: $model.downloadStrategy) {
-                    Text("Apple 优先").tag(DownloadStrategy.appleFirst)
-                    Text("网易云优先").tag(DownloadStrategy.neteaseFirst)
-                }
-                .pickerStyle(.menu)
-                Text("网易云歌单按 ID 直下，拿不到的回落 Apple 匹配。")
-                    .font(.system(size: 12)).foregroundStyle(Paint.secondary)
             }
             .padding(.horizontal, 20).padding(.vertical, 18)
             Rectangle().fill(Paint.line).frame(height: 1)
-            DisclosureHeaderRow(title: "高级设置", detail: "封面 · 备用源 · 连接 · 文件", expanded: advancedExpanded) {
+            DisclosureHeaderRow(title: "高级设置", detail: "封面 · 连接 · 文件", expanded: advancedExpanded) {
                 advancedExpanded.toggle()
             }
             if advancedExpanded {
@@ -184,9 +121,6 @@ struct SettingsPage: View {
                     Toggle("嵌入原始封面", isOn: $model.originalCover).tint(Paint.blue)
                     Toggle("iPod 封面统一 256px", isOn: $model.ipodCover256).tint(Paint.blue)
                     Text("导入时把同名封面压到 256px；iPod 封面来源需选「优先图片文件」。")
-                        .foregroundStyle(Paint.secondary)
-                    Toggle("Apple 没货时用网易云备用源补下", isOn: $model.fallbackEnabled).tint(Paint.blue)
-                    Text("按原歌单 ID 直下网易云原曲；有黑胶 VIP 可达无损。来源记入账本与日志。")
                         .foregroundStyle(Paint.secondary)
                     HStack {
                         Text("连接状态").foregroundStyle(Paint.white)

@@ -1,130 +1,91 @@
-# Music Bridge
+<p align="center">
+  <img src="docs/passage-hero.svg" alt="Passage: Apple Music to iPod macOS workflow">
+</p>
 
-**Keep your playlists on your iPod.**
+# Passage
 
-A native macOS app for migrating playlists from mainstream Chinese music players and manually importing music to Rockbox or stock-firmware iPods. Currently recognized public playlist links are limited to music.163.com and music.apple.com; other sources are not integrated yet.
+<p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
-English · [简体中文](README.zh-CN.md)
+A native macOS tool for the Apple Music → iPod workflow, with a local library and explicit device imports.
 
-> Source beta. The app interface is currently in Simplified Chinese. Live playlist downloads and imports to a physical iPod have not yet completed end-to-end validation.
+> **Fork and source status**
+>
+> This repository is developed from [ZexinLiu725/music-bridge](https://github.com/ZexinLiu725/music-bridge). It is an independent fork and is not the original author's official release or support channel. The original MIT license, copyright notice, and third-party terms remain in [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+>
+> This is a source-only beta. This repository currently has no GitHub Release, tag, prebuilt app, component archive, or data-disk asset. Older component archives, data-disk files, and app ZIP links are not valid installation instructions.
 
-![Music Bridge main window with native macOS window controls and no iPod connected](docs/screenshots/music-bridge-main-v10.jpg)
+## What the app does
 
-*Captured from the running app on Apple Silicon with macOS 27.2. This is the idle state with no device connected.*
+- Reads public Apple Music song, album, and playlist links.
+- Uses the Apple Music connection to download into the local library, then imports to an iPod only after confirmation.
+- Runs your separately installed amdl downloader and wrapper-lite service on your Mac.
+- Copies downloaded files to a mounted, writable iPod only after you confirm an import.
+- Supports Rockbox and the stock iPod music library. Device detection does not claim that a device has been tested for playback.
+- Preserves playlist order, tags, embedded artwork, and safety backups where the selected import path supports them.
 
-![Music Bridge promo: cover](docs/screenshots/music-bridge-promo-1-cover.jpg)
+The full download chain and physical-device workflows still depend on external services, an Apple account, and hardware-specific behaviour. Start with a small playlist and a device backup.
 
-![Music Bridge promo: native macOS interface](docs/screenshots/music-bridge-promo-2-ui.jpg)
+## Build from a clean clone
 
-![Music Bridge promo: three steps, playlists into your iPod](docs/screenshots/music-bridge-promo-3-flow.jpg)
+Building the app does not require the external download tools.
 
-## Get started (prebuilt app, no building)
+Requirements are macOS 14 or newer, Swift 6 or newer, and the macOS SDK. The verified development machine is Apple Silicon on macOS 27.2. Other systems have not been tested.
 
-1. Open this repository's [Releases page](https://github.com/ZexinLiu725/music-bridge/releases/latest) and download `MusicBridgeApp.zip` from the release marked **Latest**.
-2. Unzip it and put `MusicBridgeApp` wherever you like — your Desktop, a folder in your home directory, or the system Applications folder — then open it from there. The app stores its components in a fixed system location, so where the app itself lives no longer matters. On first launch, **right-click it and choose Open**: it is ad-hoc signed, so macOS blocks the first double-click; after one right-click open it launches normally.
-3. In the app, open **Settings （设置）** and click **一键备齐组件 (Provision components)** in the Apple account card. Wait for the automatic download and verification to finish; you do not need to download anything by hand.
-4. Click **登录 Apple 账号 (Sign in to Apple account)**. A login window opens and prints three steps: type your Apple ID and press Return, type your password and press Return, then type the verification code and press Return. Note: **nothing appears on screen while you type your password; that is normal** — just press Return when done. The code arrives on a trusted device or by text message.
-5. Back on the Download page, paste a NetEase Cloud Music or Apple Music playlist link and start the download.
-6. Connect your iPod by cable, go to the Import page, pick a mode (choose Auto if unsure), review the preview, then confirm. Safely eject the iPod afterward and check playback on the device.
+    swift build --package-path MacApp
+    bash script/check.sh
+    bash script/build_and_run.sh --verify
 
-If something goes wrong, check these first:
+script/build_and_run.sh creates dist/Passage.app. The bundle version comes from the tracked root VERSION file. If an older checkout is missing that file, the script uses the reproducible development version 0.0.0-dev and prints a warning. The app is ad-hoc signed and not notarized. No installer or prebuilt download is published here.
 
-- A component verification failure usually means an old app build. Download the newest app from Releases again; the app and the components pack are a matched pair.
-- Sign-in failures and missing verification codes are on Apple's side (two-factor authentication, account state). Make sure the account signs in on the web first, then try again in the app.
+## Configure external download tools
 
-## Features
+The source distribution does not ship a downloader, wrapper, login state, configuration, or data disk. Automatic component installation is disabled because this repository has no published, verifiable component asset.
 
-- **Chinese-player playlist migration:** currently reads public music.163.com playlists and matches them to the Apple Music China catalog, or accepts Apple Music public playlists directly. Uncertain versions are skipped.
-- **Local downloads:** calls your separately configured `amdl` and wrapper-lite service, with progress, cancellation and bounded logs.
-- **Lossless quality settings:** choose an ALAC ceiling of 192 kHz or 48 kHz and save cover preferences between launches. Actual quality depends on the available source.
-- **Manual iPod import:** reads mounted device details and enables import only for a writable, supported device. Downloads never trigger an automatic import.
-- **Import modes:** Auto / Stock / Rockbox. Detection identifies available libraries, not the currently booted firmware. Auto defaults to Rockbox when both libraries exist; stock import remains selectable.
-- **Playlists and artwork:** M3U8 keeps playlist order while import copies preserve original files and artist and album tags. Each track uses its own embedded artwork; a playlist cover is not applied to every song. Update or initialize the Rockbox database after ejecting; artwork display still requires device verification.
-- **File protection:** checks paths, symbolic links and device identity, uses temporary copy files, and preserves existing files when their sizes differ. Same-path files with matching sizes are skipped.
-- **Native desktop interface:** SwiftUI and AppKit, macOS window controls, opaque gray surfaces and short hover-border transitions. Device polling and task persistence run off the main thread. Respects Reduce Motion and Increase Contrast.
+Install and license these projects separately by following their own documentation.
 
-Ordinary USB storage is not identified as an iPod merely because it contains a .rockbox directory. Hardware evidence, library files, recorded models and default import settings are distinguished. Multiple devices require explicit selection; disconnecting one never redirects imports to another. Surface colors stay stable across desktop and window-focus changes; pointer-following lighting and 3D tilt have been removed.
+- [amdl](https://github.com/zhaarey/apple-music-downloader)
+- [wrapper-lite](https://github.com/WorldObservationLog/wrapper/tree/lite)
 
-## Build and run
+The app uses the following local layout under the MusicBridge directory in your Application Support folder.
 
-You need macOS and Swift 6 or later with the macOS SDK. The package declares macOS 14 as its minimum; building and launching have been verified on Apple Silicon with macOS 27.2. Older supported systems have not been tested.
+    amdl
+    libtemari.dylib
+    work/wrapper-lite-macos/
 
-From the repository root:
+The wrapper directory must contain the launcher and login files supplied by wrapper-lite. Its qemu/data.img must be a valid ext4 image. A legacy layout with amdl and work/wrapper-lite-macos in the project root is copied into Application Support on first launch, and the originals are left untouched.
 
-If project records are waiting for macOS file access, use **选择项目文件夹** in the app and select the current project directory. The window stays responsive; pending reads are not treated as empty or completed records.
+config.yaml stays in the project or selected music-library directory and is never part of this repository. The app may create a placeholder with fields such as media-user-token and authorization-token. Replace those placeholders with values obtained through the downloader's own setup. Never commit the file, login state, cookies, tokens, or downloaded music.
 
-```sh
-bash script/build_and_run.sh --verify
-```
-
-The script creates and opens `dist/MusicBridgeApp.app`. Building the interface does not require a download service. The app is ad-hoc signed and not notarized; there is no installer, but a prebuilt app zip is provided on the Releases page (see Get started above).
-
-## Configure downloads
-
-The easy way: open **Settings （设置）** and click **一键备齐组件 (Provision components)** in the Apple account card. The app downloads a pinned, SHA-256-verified components pack (the amdl downloader plus wrapper-lite, with no login state) from this repository's `components-2` release and lays it down automatically; an existing wrapper login (`qemu/data.img`) is preserved. Then click **登录 Apple 账号** and sign in once in the login window that opens.
-
-To place the same files by hand instead, install and configure the external [amdl downloader](https://github.com/zhaarey/apple-music-downloader) and [wrapper-lite service](https://github.com/WorldObservationLog/wrapper/tree/lite) using their upstream instructions. The app expects these paths relative to the project root:
-
-| Path | Purpose |
-| --- | --- |
-| `amdl` | Downloader executable |
-| `config.yaml` | Your downloader configuration |
-| `work/wrapper-lite-macos/start-local.sh` | Local wrapper launcher |
-| `work/wrapper-lite-macos/` | Wrapper and QEMU runtime files |
-
-The local wrapper endpoint is `http://127.0.0.1:12340`. A valid login, a ready service and an accessible playlist are required. Audio inspection also requires `ffprobe` (available with FFmpeg).
-
-Keep the app in `dist/` relative to the project root so it can find these dependencies. Rebuild after moving the project. Authentication disks, personal configuration, downloaded music, logs and build artifacts are excluded from version control.
+The wrapper service listens on http://127.0.0.1:12340. ffprobe from FFmpeg is needed for audio inspection. The app does not store Apple passwords. Login happens inside the external tools on your machine.
 
 ## Import to an iPod
 
-1. Connect a mounted, writable iPod.
-2. Download music using your configured local tools.
-3. Choose **自动 / 原生 / Rockbox** (Auto / Stock / Rockbox). Review Rockbox files and audio specifications before importing; playlist playback and artwork require device verification.
-4. Stock import previews counts before **备份并导入原生音乐库** (Back up and import). Safely eject afterward and check playback in the stock music menu.
+1. Back up the iPod and mount it as a writable volume.
+2. Download or place a small set of audio files in the configured local library.
+3. Connect the iPod and wait for the app to identify a supported volume.
+4. Review the preview, then explicitly confirm the import.
+5. Safely eject the iPod and verify playback on the device.
 
-### Stock import engine
+The app does not import automatically when a download completes or when a device appears. Files with the same path and size may be reused. Equal size is not a content identity check. Device writes are not a substitute for a backup.
 
-Install the separate [podkit 0.6.0](https://github.com/jvgomg/podkit/releases/tag/podkit%400.6.0) runtime locally:
+The stock import path uses [podkit 0.6.0](https://github.com/jvgomg/podkit/tree/podkit%400.6.0), installed separately with bash script/install_native_engine.sh. That script downloads from the upstream podkit Release into ignored work files. It does not modify an iPod during installation.
 
-```sh
-bash script/install_native_engine.sh
-```
+## Updates and releases
 
-FFmpeg is required. Only engine version 0.6.0 is accepted. When the native database is missing, the app offers initialization after explicit model confirmation, backs up device information under `work/native-initializations/`, and reads the actual hardware identifier from the current volume's USB chain. Existing databases and orphaned native media block initialization. It never restores or formats the device. iPod touch and iPhone are unsupported; generations and storage modifications still require hardware validation.
+The app only checks releases from kirozeng/passage. It ignores component-pack tags and shows no banner when the repository has no published app release. The current repository has no Release or tag, so source builds and manual dependencies are the supported distribution form.
 
-This first stock path is additive only: plans containing removals, updates or upgrades are rejected. No delete, force-update or artwork-hash comparison flags are passed. Before writing, the adapter backs up `iTunes`, `Artwork` and `Device` files to `work/native-imports/<task-id>/database-backup/`. It reopens the database afterward and checks the track count; failed runs preserve backups without automatic rollback.
+## Third-party resources and artwork
 
-Stock imports retain original album metadata and artwork, and maintain a same-name native playlist in source order across both import stages. System lists and same-name lists containing unrelated songs are not overwritten. Initialization and playlist operations use the engine's bundled Bun runtime and libgpod module, with no separate Node installation. The Rockbox playlist cover is not applied. Preview copies, backups and the latest task record remain under `work/native-imports/`. Cancelling the preview does not write to the iPod. The screenshots above show an earlier interface.
+External tools, services, the CC BY iPod reference image, the original Passage hero SVG, Apple and iPod trademarks, and project artwork are documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [MacApp/Resources/CREDITS.md](MacApp/Resources/CREDITS.md).
 
-The task card shows compatible, imported, existing, pending conversion, unresolved, unmatched and failed counts, plus per-track specifications, reasons and source/copy locations. It verifies database counts, playlist order, and device file sizes, then offers safe ejection and explicit playback feedback. Computer-side checks and user-confirmed device playback remain separate. Apple's built-in On-The-Go temporary playlist entry is not removable as an ordinary playlist.
+The Passage hero is an original, traceable SVG authored in this repository and uses no external binary asset. The app's legacy icon artwork still has an unconfirmed provenance record in the third-party notices. The MIT license for the source does not by itself grant rights to Apple product imagery or other third-party assets.
 
-### Device knowledge and two-stage imports
+## Privacy and legal use
 
-Compatibility details show part-code evidence, firmware when available, USB family data associated with this volume and a versioned offline knowledge base. Initial identification covers Video 5/5.5 and Classic 2007/2008/2009; recognized nano 6 devices are explicitly unsupported by this writer. Capacity, USB IDs and the shared A1238 enclosure number cannot establish a Classic revision. Users can separately confirm an unknown model for the current session; conflicting evidence cannot be overridden.
+Playlist metadata and artwork are requested from Apple Music endpoints. Audio downloads and login state remain in your locally configured tools. The project does not provide a subscription, an account, a downloader binary, or authorization to access music.
 
-The default stock target is **iPod classic 3G (2009), ALAC 16-bit / 44.1 or 48 kHz, mono or stereo**. Unknown identities use that planning default without fabricating a detected model; explicitly identified other models and conflicting evidence remain distinct. This is application configuration, not an Apple-published ALAC decoder maximum or a claim of hardware validation. Optional conversion retains 48 kHz for the 48/96/192 kHz family and 44.1 kHz for the 44.1/88.2/176.4 kHz family. Original files remain unchanged. Sources and limitations are visible in the app and [PRODUCT.md](PRODUCT.md).
+Only process music that you are allowed to access. Apple, iPod, Apple Music, and other product names belong to their respective rights holders. This project is not affiliated with or endorsed by Apple or the upstream repository author.
 
-The first stage copies compatible ALAC or locally converts supported FLAC/PCM to same-spec ALAC. Compatible pre-existing AAC/MP3 sources remain lossy and are copied unchanged. Any engine plan that requests re-encoding is rejected. Higher-resolution lossless tracks are deferred until the first stage finishes, then users choose which to convert or skip. Unknown bit depth, unreadable media and multichannel downmixes are not automatically converted.
+## License
 
-Confirmed reduced-spec copies stay under `work/native-conversions/`. Resampling uses working soxr when available, otherwise SWR with a 64-tap filter; final 16-bit quantization uses TPDF dither. A post-resampling peak analysis applies minimal attenuation only when needed to prevent clipping, with the backend and attenuation recorded. Output specifications and full decoding are checked before import. Original downloads are preserved.
-
-The app cannot import while the device is disconnected, read-only or has an unknown write state. It does not overwrite existing files whose sizes differ. Matching file sizes are a skip rule, not a content-identity check. A successful `ffprobe` inspection is not a guarantee of playback on every Rockbox device.
-
-## Checks and current limits
-
-```sh
-bash script/check.sh
-```
-
-Checks also cover stock/dual-library detection, unsafe-plan rejection and partial failures. When the pinned engine is installed, a real CLI fixture in an ordinary temporary directory verifies copying, FLAC conversion, database readback and repeat import without touching a physical iPod. Otherwise that check is explicitly skipped.
-
-The standalone Swift checks cover link validation, cancellation, download arguments, quality and cover preferences, import guards, path and symbolic-link containment, stale callbacks, process output and bounded pointer input. They use temporary files and injected service responses; they do not sign in, download music or write to a physical device.
-
-The full download and physical-device import workflows still need end-to-end validation. External services may change, and source availability and catalog matching vary by region and release.
-
-## Privacy and license
-
-NetEase playlist names, ordered tracks and covers are retrieved from NetEase's public endpoints. Apple Music matching accesses Apple's public website and catalog endpoints. Login credentials and subscription access are managed through your external tools.
-
-Only process music you have permission to access. Source is licensed under [MIT](LICENSE). Dependency, asset and trademark information is listed in [Third-party notices](THIRD_PARTY_NOTICES.md).
+The source in this repository is distributed under the [MIT License](LICENSE), including the original copyright notice preserved from the upstream project. External dependencies, services, trademarks, and assets remain subject to their own terms. See the third-party notices before redistributing a build.
