@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/passage-hero.svg" alt="Passage: Apple Music to iPod macOS workflow">
+  <img src="docs/screenshots/passage-library-overview.jpg" alt="Passage library and iPod overview">
 </p>
 
 # Passage
@@ -13,6 +13,14 @@ A native macOS tool for the Apple Music → iPod workflow, with a local library 
 > This repository is developed from [ZexinLiu725/music-bridge](https://github.com/ZexinLiu725/music-bridge). It is an independent fork and is not the original author's official release or support channel. The original MIT license, copyright notice, and third-party terms remain in [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 >
 > This is a source-only beta. This repository currently has no GitHub Release, tag, prebuilt app, component archive, or data-disk asset. Older component archives, data-disk files, and app ZIP links are not valid installation instructions.
+
+## Screenshots
+
+![Passage library overview](docs/screenshots/passage-library-overview.jpg)
+
+![Passage artist library](docs/screenshots/passage-library-artist.jpg)
+
+![Passage lossless upgrade](docs/screenshots/passage-lossless-upgrade.jpg)
 
 ## What the app does
 
@@ -76,9 +84,9 @@ The app only checks releases from kirozeng/passage. It ignores component-pack ta
 
 ## Third-party resources and artwork
 
-External tools, services, the CC BY iPod reference image, the original Passage hero SVG, Apple and iPod trademarks, and project artwork are documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [MacApp/Resources/CREDITS.md](MacApp/Resources/CREDITS.md).
+External tools, services, the CC BY iPod reference image, the user-provided product interface screenshots, Apple and iPod trademarks, and project artwork are documented in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [MacApp/Resources/CREDITS.md](MacApp/Resources/CREDITS.md).
 
-The Passage hero is an original, traceable SVG authored in this repository and uses no external binary asset. The app's legacy icon artwork still has an unconfirmed provenance record in the third-party notices. The MIT license for the source does not by itself grant rights to Apple product imagery or other third-party assets.
+The three README screenshots were supplied by the project owner and copied into this repository. They are shown as provided. Album artwork, fonts, trademarks, and other third-party elements visible inside the screenshots are not separately relicensed or presented as independently authorized by this repository.
 
 ## Privacy and legal use
 

@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/passage-hero.svg" alt="Passage：Apple Music 到 iPod 的 macOS 工作流">
+  <img src="docs/screenshots/passage-library-overview.jpg" alt="Passage 曲库与 iPod 总览">
 </p>
 
 # Passage
@@ -13,6 +13,14 @@
 > 本仓库基于 [ZexinLiu725/music-bridge](https://github.com/ZexinLiu725/music-bridge) 开发，是独立维护的 fork，不是原作者的官方发行版或支持渠道。原项目的 MIT 许可证、版权声明和第三方条款保留在 [LICENSE](LICENSE) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 中。
 >
 > 当前是源码测试版。本仓库目前没有 GitHub Release、Tag、预构建 App、组件压缩包或 data-disk 资产。旧文档里的组件包、data-disk 和旧 App 压缩包地址都不能作为安装说明。
+
+## 界面截图
+
+![Passage 曲库总览](docs/screenshots/passage-library-overview.jpg)
+
+![Passage 艺术家曲库](docs/screenshots/passage-library-artist.jpg)
+
+![Passage 无损升级](docs/screenshots/passage-lossless-upgrade.jpg)
 
 ## 功能
 
@@ -76,9 +84,9 @@ App 只检查 kirozeng/passage 自己的 Release，并忽略组件包 Tag。仓�
 
 ## 第三方资源与图标素材
 
-外部工具、服务、CC BY iPod 参考图、Passage 原创 hero SVG、Apple 与 iPod 商标以及项目图标素材，记录在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 和 [MacApp/Resources/CREDITS.md](MacApp/Resources/CREDITS.md) 中。
+外部工具、服务、CC BY iPod 参考图、用户提供的产品界面截图、Apple 与 iPod 商标以及项目图标素材，记录在 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 和 [MacApp/Resources/CREDITS.md](MacApp/Resources/CREDITS.md) 中。
 
-仓库内的 Passage hero 图是可追溯的原创 SVG，不依赖外部二进制素材。应用内旧图标的来源记录仍见第三方声明，源码 MIT 许可证不会自动授予 Apple 产品图像或其他第三方素材的权利。
+三张 README 截图由项目所有者提供并复制到本仓库，按原图展示。截图中可见的专辑封面、字体、商标和其他第三方元素没有在本仓库中单独重新授权，也不被表述为已获得本仓库的独立授权。
 
 ## 隐私与合法使用
 
