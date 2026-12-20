@@ -1,26 +1,20 @@
-<p align="center">
-  <img src="docs/screenshots/passage-library-overview.jpg" alt="Passage 曲库与 iPod 总览">
-</p>
-
 # Passage
 
 <p align="center"><a href="README.md">English</a> · <strong>简体中文</strong></p>
 
 面向 Apple Music → iPod 流程的原生 macOS 工具，支持本地曲库整理与明确确认后的 iPod 导入。
 
+## 界面截图
+
+![Passage 曲库总览](docs/screenshots/passage-library-overview.jpg)
+![Passage 艺术家曲库](docs/screenshots/passage-library-artist.jpg)
+![Passage 无损升级](docs/screenshots/passage-lossless-upgrade.jpg)
+
 > **Fork 与源码状态**
 >
 > 本仓库基于 [ZexinLiu725/music-bridge](https://github.com/ZexinLiu725/music-bridge) 开发，是独立维护的 fork，不是原作者的官方发行版或支持渠道。原项目的 MIT 许可证、版权声明和第三方条款保留在 [LICENSE](LICENSE) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 中。
 >
 > 当前是源码测试版。本仓库目前没有 GitHub Release、Tag、预构建 App、组件压缩包或 data-disk 资产。旧文档里的组件包、data-disk 和旧 App 压缩包地址都不能作为安装说明。
-
-## 界面截图
-
-![Passage 曲库总览](docs/screenshots/passage-library-overview.jpg)
-
-![Passage 艺术家曲库](docs/screenshots/passage-library-artist.jpg)
-
-![Passage 无损升级](docs/screenshots/passage-lossless-upgrade.jpg)
 
 ## 功能
 

@@ -1,26 +1,20 @@
-<p align="center">
-  <img src="docs/screenshots/passage-library-overview.jpg" alt="Passage library and iPod overview">
-</p>
-
 # Passage
 
 <p align="center"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
 A native macOS tool for the Apple Music → iPod workflow, with a local library and explicit device imports.
 
+## Screenshots
+
+![Passage library overview](docs/screenshots/passage-library-overview.jpg)
+![Passage artist library](docs/screenshots/passage-library-artist.jpg)
+![Passage lossless upgrade](docs/screenshots/passage-lossless-upgrade.jpg)
+
 > **Fork and source status**
 >
 > This repository is developed from [ZexinLiu725/music-bridge](https://github.com/ZexinLiu725/music-bridge). It is an independent fork and is not the original author's official release or support channel. The original MIT license, copyright notice, and third-party terms remain in [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 >
 > This is a source-only beta. This repository currently has no GitHub Release, tag, prebuilt app, component archive, or data-disk asset. Older component archives, data-disk files, and app ZIP links are not valid installation instructions.
-
-## Screenshots
-
-![Passage library overview](docs/screenshots/passage-library-overview.jpg)
-
-![Passage artist library](docs/screenshots/passage-library-artist.jpg)
-
-![Passage lossless upgrade](docs/screenshots/passage-lossless-upgrade.jpg)
 
 ## What the app does
 
