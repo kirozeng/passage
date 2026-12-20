@@ -36,8 +36,9 @@ Requirements are macOS 14 or newer, Swift 6 or newer, and the macOS SDK. The ver
     swift build --package-path MacApp
     bash script/check.sh
     bash script/build_and_run.sh --verify
+    bash script/package_dmg.sh
 
-script/build_and_run.sh creates dist/Passage.app. The bundle version comes from the tracked root VERSION file. If an older checkout is missing that file, the script uses the reproducible development version 0.0.0-dev and prints a warning. The app is ad-hoc signed and not notarized. No installer or prebuilt download is published here.
+script/build_and_run.sh creates dist/Passage.app. script/package_dmg.sh rebuilds the app, verifies its ad-hoc signature, and creates dist/Passage.dmg with Passage.app and an Applications shortcut. The bundle version comes from the tracked root VERSION file. If an older checkout is missing that file, the build script uses the reproducible development version 0.0.0-dev and prints a warning. The app and DMG are ad-hoc signed and not notarized. The first launch may require right-clicking Passage and choosing Open, or allowing it in System Settings. No installer or prebuilt download is published here.
 
 ## Configure external download tools
 

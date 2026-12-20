@@ -36,8 +36,9 @@
     swift build --package-path MacApp
     bash script/check.sh
     bash script/build_and_run.sh --verify
+    bash script/package_dmg.sh
 
-script/build_and_run.sh 会创建 dist/Passage.app。Bundle 版本来自仓库根目录、应纳入版本控制的 VERSION 文件。旧克隆缺少该文件时，脚本使用可复现的开发版本 0.0.0-dev 并打印警告。App 使用临时 ad-hoc 签名，未公证。本仓库没有安装包或预构建下载。
+script/build_and_run.sh 会创建 dist/Passage.app。script/package_dmg.sh 会重新构建 App、核对临时签名，并生成包含 Passage.app 和 Applications 快捷方式的 dist/Passage.dmg。Bundle 版本来自仓库根目录、应纳入版本控制的 VERSION 文件。旧克隆缺少该文件时，构建脚本使用可复现的开发版本 0.0.0-dev 并打印警告。App 和 DMG 都使用临时 ad-hoc 签名，未公证。首次打开可能需要右键点击 Passage 选择“打开”，或在系统设置中放行。本仓库目前没有已发布的安装包或预构建下载。
 
 ## 配置外部下载工具
 
